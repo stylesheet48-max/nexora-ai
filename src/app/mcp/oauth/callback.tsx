@@ -1,5 +1,5 @@
 import { Redirect } from "expo-router";
 
 export default function McpOAuthCallbackScreen() {
-  return <Redirect href="/settings/mcp" />;
+  return <Redirect href={"/settings/mcp/connected" as never} />;
 }
