@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+<defs><linearGradient id="g" x1="15" y1="10" x2="105" y2="110" gradientUnits="userSpaceOnUse"><stop stop-color="#75E7FF"/><stop offset=".48" stop-color="#8B7CFF"/><stop offset="1" stop-color="#D38CFF"/></linearGradient><filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>
+<path d="M60 7 108 34.5v51L60 113 12 85.5v-51L60 7Z" stroke="url(#g)" stroke-width="3" opacity=".9"/>
+<path d="m37 83V37l46 46V37" stroke="url(#g)" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/>
+<circle cx="60" cy="60" r="4" fill="#fff"/>
+</svg>
