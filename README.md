@@ -19,7 +19,7 @@ Models, tools, memory, voice, media, documents and coding agents — connected f
   <img src="https://img.shields.io/badge/TypeScript-React_Native-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript and React Native" />
 </p>
 
-[Website](https://stylesheet48-max.github.io/nexora-ai/) · [Releases](https://github.com/stylesheet48-max/nexora-ai/releases) · [Feature guide](docs/FEATURE_GUIDE.md) · [Source](https://github.com/stylesheet48-max/nexora-ai)
+[Landing page source](https://github.com/stylesheet48-max/nexora-ai/tree/main/docs) · [Releases](https://github.com/stylesheet48-max/nexora-ai/releases) · [Feature guide](docs/FEATURE_GUIDE.md) · [Source](https://github.com/stylesheet48-max/nexora-ai)
 
 <br/>
 
@@ -269,7 +269,7 @@ NEXORA AI is distributed under the [MIT License](LICENSE).
 
 **NEXORA AI** · Open source · Android-first
 
-[Website](https://stylesheet48-max.github.io/nexora-ai/) · [GitHub](https://github.com/stylesheet48-max/nexora-ai) · [Back to top ↑](#nexora-ai)
+[Landing page source](https://github.com/stylesheet48-max/nexora-ai/tree/main/docs) · [GitHub](https://github.com/stylesheet48-max/nexora-ai) · [Back to top ↑](#nexora-ai)
 
 <sub>Animated orb artwork embedded from GIPHY; application icon and product identity assets are from this repository.</sub>
 
