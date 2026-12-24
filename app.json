@@ -2,7 +2,7 @@
   "expo": {
     "name": "NEXORA AI",
     "slug": "nexora-ai",
-    "version": "2.2.1",
+    "version": "3.2.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "nexora-ai",
@@ -29,6 +29,8 @@
       "versionCode": 2,
       "permissions": [
         "android.permission.CAMERA",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "com.termux.permission.RUN_COMMAND",
         "android.permission.REQUEST_INSTALL_PACKAGES",
         "android.permission.WAKE_LOCK",
         "android.permission.FOREGROUND_SERVICE",

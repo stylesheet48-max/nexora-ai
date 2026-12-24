@@ -200,6 +200,12 @@ export default function SettingsScreen() {
         />
         <Separator />
         <SettingsLinkRow
+          label="Local Linux & CLIs"
+          onPress={() => router.push("/settings/local-runtime" as never)}
+          value="Arch / PRoot"
+        />
+        <Separator />
+        <SettingsLinkRow
           label="Built-in tools"
           onPress={() => {
             router.push("/settings/tools");

@@ -123,6 +123,12 @@ export default function SettingsHarnessesScreen() {
           );
         })}
       </Card>
+      <Button
+        onPress={() => router.push("/settings/local-runtime" as never)}
+        variant="outline"
+      >
+        Install local CLIs (Arch / PRoot / Termux)
+      </Button>
       <Drawer
         open={open}
         onOpenChange={(value) => {

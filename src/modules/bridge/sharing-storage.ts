@@ -11,6 +11,7 @@ const sharingSchema = z.object({
     .object({
       workspace: z.boolean(),
       skills: z.boolean(),
+      browser: z.boolean().optional(),
       folder: z
         .object({
           uri: z.string().startsWith("content://"),
@@ -22,7 +23,11 @@ const sharingSchema = z.object({
         .nullable(),
     })
     .refine(
-      (grant) => grant.workspace || grant.skills || grant.folder !== null,
+      (grant) =>
+        grant.workspace ||
+        grant.skills ||
+        grant.browser === true ||
+        grant.folder !== null,
     ),
 });
 

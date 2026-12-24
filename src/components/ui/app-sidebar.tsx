@@ -36,12 +36,14 @@ import {
   ChevronDown,
   Edit,
   EllipsisVertical,
+  Globe,
   Library,
   Pause,
   Pencil,
   Pin,
   PinOff,
   Settings2,
+  Terminal,
   Trash2,
   Upload,
   Users,
@@ -324,6 +326,76 @@ export function AppSidebar() {
                       )}
                     >
                       Agents
+                    </Text>
+                  </SidebarMenuButton>
+                </SidebarClose>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarClose asChild>
+                  <SidebarMenuButton
+                    className="!min-h-10 !px-0 !py-sp-1"
+                    isActive={pathname === "/browser"}
+                    leftIcon={
+                      <Globe
+                        color={
+                          pathname === "/browser"
+                            ? theme.background
+                            : theme.text
+                        }
+                        size={20}
+                      />
+                    }
+                    onPress={() => {
+                      if (pathname !== "/browser") {
+                        router.dismissTo("/");
+                        router.push("/browser" as never);
+                      }
+                    }}
+                  >
+                    <Text
+                      className={cn(
+                        "font-sans text-lg font-medium",
+                        pathname === "/browser"
+                          ? "text-background dark:text-background-dark"
+                          : "text-foreground dark:text-foreground-dark",
+                      )}
+                    >
+                      Browser
+                    </Text>
+                  </SidebarMenuButton>
+                </SidebarClose>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarClose asChild>
+                  <SidebarMenuButton
+                    className="!min-h-10 !px-0 !py-sp-1"
+                    isActive={pathname === "/settings/local-runtime"}
+                    leftIcon={
+                      <Terminal
+                        color={
+                          pathname === "/settings/local-runtime"
+                            ? theme.background
+                            : theme.text
+                        }
+                        size={20}
+                      />
+                    }
+                    onPress={() => {
+                      if (pathname !== "/settings/local-runtime") {
+                        router.dismissTo("/");
+                        router.push("/settings/local-runtime" as never);
+                      }
+                    }}
+                  >
+                    <Text
+                      className={cn(
+                        "font-sans text-lg font-medium",
+                        pathname === "/settings/local-runtime"
+                          ? "text-background dark:text-background-dark"
+                          : "text-foreground dark:text-foreground-dark",
+                      )}
+                    >
+                      Local Linux &amp; CLIs
                     </Text>
                   </SidebarMenuButton>
                 </SidebarClose>

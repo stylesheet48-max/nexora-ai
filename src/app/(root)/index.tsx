@@ -17,6 +17,7 @@ import {
   FileText,
   Film,
   FolderOpen,
+  Headphones,
   Image as ImageIcon,
   Info,
   Mic,
@@ -118,6 +119,7 @@ import {
 } from "@/components/ui/trace";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Textarea } from "@/components/ui/textarea";
+import { VoiceCallModal } from "@/components/ui/voice-call-modal";
 import { VoiceInputBar } from "@/components/ui/voice-input-bar";
 import { CHAT_TEXT_STYLE } from "@/constants/chat-typography";
 import { isFolderPickerCancellation } from "@/core/services/external-folder/external-folder-service";
@@ -157,6 +159,7 @@ import { useConfig } from "@/hooks/use-config";
 import { useTheme } from "@/hooks/use-theme";
 import { useHarness } from "@/providers/harness-state";
 import { useVoiceInput } from "@/hooks/use-voice-input";
+import { useGeminiLiveCall } from "@/hooks/use-gemini-live-call";
 import { listPrimaryAgents, resolveAgent } from "@/modules/agents/registry";
 import { detectFolderIntent } from "@/modules/chat/folder-intent";
 import {
@@ -1681,6 +1684,15 @@ const ChatInput = memo(function ChatInput({
   });
   const voiceActive = voiceInput.active;
   const currentLevel = voiceInput.levels.at(-1) ?? 0;
+  const liveVoiceCall = useGeminiLiveCall({
+    onDispatchTask: async (taskPrompt) => {
+      await onSend({
+        content: taskPrompt,
+        fileContextSource: "workspace",
+        selectedFileIds: [],
+      });
+    },
+  });
 
   const modelGroups = useMemo(() => {
     const groups = new Map<string, typeof activeModels>();
@@ -2954,6 +2966,22 @@ const ChatInput = memo(function ChatInput({
                     <Mic color={theme.text} size={20} />
                   </Pressable>
                   <Pressable
+                    accessibilityLabel="Start Gemini Live voice call"
+                    accessibilityRole="button"
+                    className="h-12 w-12 items-center justify-center rounded-full bg-[#F0F0F3] dark:bg-secondary-dark"
+                    hitSlop={8}
+                    onPress={() => {
+                      KeyboardController.dismiss();
+                      setComposerActionsOpen(false);
+                      liveVoiceCall.startCall().catch(console.error);
+                    }}
+                    style={({ pressed }) =>
+                      pressed ? { opacity: 0.82 } : null
+                    }
+                  >
+                    <Headphones color={theme.text} size={20} />
+                  </Pressable>
+                  <Pressable
                     accessibilityLabel={
                       showStop
                         ? "Stop generating"
@@ -3485,6 +3513,26 @@ const ChatInput = memo(function ChatInput({
           </DrawerBody>
         </DrawerContent>
       </Drawer>
+
+      <VoiceCallModal
+        elapsedSeconds={liveVoiceCall.elapsedSeconds}
+        entries={liveVoiceCall.entries}
+        errorMessage={liveVoiceCall.errorMessage}
+        level={liveVoiceCall.level}
+        muted={liveVoiceCall.muted}
+        onEndCall={() => {
+          liveVoiceCall.endCall().catch(console.error);
+        }}
+        onOpenSettings={onOpenSettings}
+        onRetry={() => {
+          liveVoiceCall.startCall().catch(console.error);
+        }}
+        onToggleMute={liveVoiceCall.toggleMute}
+        onToggleSpeaker={liveVoiceCall.toggleSpeaker}
+        speakerOn={liveVoiceCall.speakerOn}
+        status={liveVoiceCall.status}
+        visible={liveVoiceCall.visible}
+      />
     </View>
   );
 });

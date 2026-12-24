@@ -42,6 +42,7 @@ export function PhoneBridgeDrawer({
     bridge.sharing?.grant.workspace ?? false,
   );
   const [skills, setSkills] = useState(bridge.sharing?.grant.skills ?? false);
+  const [browser, setBrowser] = useState(bridge.sharing?.grant.browser ?? false);
   const [notice, setNotice] = useState<string | null>(null);
   const [manualDraft, setManualDraft] = useState(bridge.manualAddress ?? "");
 
@@ -217,6 +218,16 @@ export function PhoneBridgeDrawer({
                   >
                     Skills
                   </Checkbox>
+                  <Separator />
+                  <Checkbox
+                    className="min-h-14 px-sp-4 py-sp-3"
+                    accessibilityLabel="Share in-app browser over MCP"
+                    disabled={bridge.busy || !!bridge.sharing}
+                    checked={bridge.sharing?.grant.browser ?? browser}
+                    onCheckedChange={setBrowser}
+                  >
+                    In-app browser (MCP)
+                  </Checkbox>
                 </View>
                 {bridge.folder && !bridge.sharing ? (
                   <Button
@@ -289,13 +300,14 @@ export function PhoneBridgeDrawer({
                 <Button
                   variant="secondary"
                   loading={bridge.busy}
-                  disabled={!bridge.folder && !workspace && !skills}
+                  disabled={!bridge.folder && !workspace && !skills && !browser}
                   onPress={() => {
                     setNotice(null);
                     void bridge.start({
                       folder: bridge.folder,
                       workspace,
                       skills,
+                      browser,
                     });
                   }}
                 >

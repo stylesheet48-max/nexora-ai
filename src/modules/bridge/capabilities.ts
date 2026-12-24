@@ -12,6 +12,7 @@ export type PhoneBridgeGrant = {
   folder: ExternalFolderSession | null;
   workspace: boolean;
   skills: boolean;
+  browser?: boolean;
 };
 
 /** Explicit allowlist. Never export every app tool or accept capabilities from a client. */
@@ -144,6 +145,16 @@ export async function createPhoneBridgeCapabilities(input: {
       adaptAiBridgeTool("skill", skills.skill, true),
       adaptAiBridgeTool("skillReadFile", skills.skillReadFile, true),
     );
+  }
+  if (grant.browser) {
+    const { createBrowserTool } =
+      await import("@/modules/tools/built-in/browser");
+    const browserTool = createBrowserTool({
+      repository: repositories.workspaceRepository,
+      onRecord,
+      supportsImageInput: true,
+    });
+    tools.push(adaptAiBridgeTool("browser", browserTool, false));
   }
   // Publish committed phone files before the harness receives their workspace
   // links. A fire-and-forget record callback could leave the first embed

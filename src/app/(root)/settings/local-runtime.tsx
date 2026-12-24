@@ -1,0 +1,450 @@
+import * as Clipboard from "expo-clipboard";
+import { useFocusEffect, useRouter } from "expo-router";
+import {
+  CheckCircle2,
+  ChevronLeft,
+  Copy,
+  Download,
+  Play,
+  RefreshCw,
+  Terminal,
+  Trash2,
+} from "lucide-react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, ScrollView, Text, View } from "react-native";
+import {
+  getLocalLinuxRuntimeModule,
+  type LocalLinuxEnvironmentInfo,
+} from "local-linux-runtime";
+
+import { Container } from "@/components/shared/container";
+import { StatusRow } from "@/components/settings/provider-detail-rows";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Separator } from "@/components/ui/separator";
+import { useTheme } from "@/hooks/use-theme";
+import {
+  LOCAL_CLI_TOOLS,
+  LOCAL_LINUX_DISTROS,
+  buildTermuxAllInOneCommand,
+  getLinuxDistroDefinition,
+  type LinuxDistroId,
+  type LocalCliToolDefinition,
+} from "@/modules/runtime/local-cli-catalog";
+
+export default function LocalRuntimeSettingsScreen() {
+  const router = useRouter();
+  const theme = useTheme();
+  const runtime = getLocalLinuxRuntimeModule();
+
+  const [env, setEnv] = useState<LocalLinuxEnvironmentInfo | null>(null);
+  const [selectedDistro, setSelectedDistro] =
+    useState<LinuxDistroId>("arch-arm64");
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [progressLabel, setProgressLabel] = useState<string | null>(null);
+  const [portStatus, setPortStatus] = useState<Record<number, boolean>>({});
+  const [customCommand, setCustomCommand] = useState("uname -a && node -v");
+  const [logs, setLogs] = useState<string[]>([]);
+  const logScrollRef = useRef<ScrollView>(null);
+
+  const appendLog = useCallback((line: string) => {
+    setLogs((current) => [...current.slice(-199), line]);
+  }, []);
+
+  const refreshState = useCallback(async () => {
+    if (!runtime) return;
+    const info = await runtime.getEnvironmentInfo();
+    setEnv(info);
+
+    const ports = LOCAL_CLI_TOOLS.map((tool) => tool.port).filter(
+      (port): port is number => port !== null,
+    );
+    const checks = await Promise.all(
+      ports.map(async (port) => ({
+        port,
+        open: await runtime.checkPort("127.0.0.1", port),
+      })),
+    );
+    setPortStatus(
+      Object.fromEntries(checks.map((entry) => [entry.port, entry.open])),
+    );
+  }, [runtime]);
+
+  useFocusEffect(
+    useCallback(() => {
+      refreshState().catch((error: unknown) => {
+        appendLog(
+          `[error] ${error instanceof Error ? error.message : String(error)}`,
+        );
+      });
+    }, [appendLog, refreshState]),
+  );
+
+  useEffect(() => {
+    if (!runtime?.addListener) return;
+    const outputSub = runtime.addListener("onRuntimeOutput", (event) => {
+      if (typeof event.line === "string") {
+        appendLog(event.line);
+      }
+    });
+    const progressSub = runtime.addListener("onRuntimeProgress", (event) => {
+      if (typeof event.progress === "number") {
+        setProgress(event.progress);
+      }
+      if (typeof event.message === "string") {
+        setProgressLabel(event.message);
+      }
+    });
+    return () => {
+      outputSub.remove();
+      progressSub.remove();
+    };
+  }, [appendLog, runtime]);
+
+  useEffect(() => {
+    if (logs.length > 0) {
+      requestAnimationFrame(() => {
+        logScrollRef.current?.scrollToEnd({ animated: false });
+      });
+    }
+  }, [logs]);
+
+  const distro = getLinuxDistroDefinition(selectedDistro);
+  const distroInstalled =
+    env?.installedDistros.includes(selectedDistro) ?? false;
+
+  const handleDownloadDistro = async () => {
+    if (!runtime) return;
+    setBusyKey(`download:${selectedDistro}`);
+    setProgress(0);
+    setProgressLabel(`Preparing ${distro.label}...`);
+    appendLog(`$ downloading ${distro.url}`);
+    try {
+      const dir = await runtime.downloadAndExtractRootfs(
+        selectedDistro,
+        distro.url,
+      );
+      appendLog(`[ok] Extracted rootfs to ${dir}`);
+      if (env?.hasProotBinary) {
+        appendLog(`$ ${distro.bootstrapCommand}`);
+        const res = await runtime.execCommand(
+          selectedDistro,
+          distro.bootstrapCommand,
+        );
+        appendLog(`[exit ${res.exitCode}] Bootstrap finished.`);
+      } else {
+        appendLog(
+          "[info] Rootfs extracted. Bundled libproot.so is not present in this APK, so use Termux mode below to run packages immediately.",
+        );
+      }
+      await refreshState();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendLog(`[error] ${message}`);
+      Alert.alert("Rootfs setup failed", message);
+    } finally {
+      setBusyKey(null);
+      setProgressLabel(null);
+    }
+  };
+
+  const handleDeleteDistro = async () => {
+    if (!runtime) return;
+    setBusyKey(`delete:${selectedDistro}`);
+    try {
+      await runtime.deleteRootfs(selectedDistro);
+      appendLog(`[ok] Removed ${distro.label} rootfs.`);
+      await refreshState();
+    } catch (error) {
+      Alert.alert(
+        "Remove failed",
+        error instanceof Error ? error.message : String(error),
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const runShellCommand = async (
+    command: string,
+    preferTermux = false,
+  ) => {
+    if (!runtime) return;
+    setBusyKey(`cmd:${command.slice(0, 24)}`);
+    appendLog(`$ ${command}`);
+    try {
+      if (!preferTermux && env?.hasProotBinary && distroInstalled) {
+        const res = await runtime.execCommand(selectedDistro, command);
+        appendLog(`[exit ${res.exitCode}]`);
+      } else if (env?.hasTermuxApp) {
+        await runtime.runInTermux(command, null, false);
+        appendLog("[ok] Dispatched command to Termux.");
+      } else {
+        throw new Error(
+          "Neither bundled PRoot (libproot.so) nor Termux is available. Copy the command and run it in Termux.",
+        );
+      }
+      await refreshState();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendLog(`[error] ${message}`);
+      Alert.alert("Execution failed", message);
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleInstallTool = (tool: LocalCliToolDefinition) => {
+    const useTermux = !(env?.hasProotBinary && distroInstalled);
+    const cmd = useTermux ? tool.termuxInstallCommand : tool.installCommand;
+    void runShellCommand(cmd, useTermux);
+  };
+
+  const handleLaunchTool = (tool: LocalCliToolDefinition) => {
+    const useTermux = !(env?.hasProotBinary && distroInstalled);
+    void runShellCommand(tool.launchCommand, useTermux);
+  };
+
+  return (
+    <Container
+      scroll
+      contentClassName="gap-sp-4 py-sp-4"
+      includeBottomTabInset={false}
+    >
+      <View className="flex-row items-center justify-between gap-sp-2">
+        <View className="flex-row items-center gap-sp-2">
+          <Button
+            leftIcon={<ChevronLeft color={theme.text} size={16} />}
+            onPress={() => router.back()}
+            size="icon-xs"
+            variant="ghost"
+          />
+          <Text className="font-sans text-xl font-semibold text-foreground dark:text-foreground-dark">
+            Local Linux &amp; CLIs
+          </Text>
+        </View>
+        <Button
+          leftIcon={<RefreshCw color={theme.text} size={14} />}
+          onPress={() => {
+            void refreshState();
+          }}
+          size="sm"
+          variant="outline"
+        >
+          Refresh
+        </Button>
+      </View>
+
+      {!runtime ? (
+        <Card className="p-sp-4">
+          <Text className="font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
+            Local Linux Runtime is available on Android APK builds with the
+            native `local-linux-runtime` module.
+          </Text>
+        </Card>
+      ) : (
+        <>
+          <Card className="overflow-hidden">
+            <StatusRow label="Device ABI" value={env?.abi ?? "…"} />
+            <Separator />
+            <StatusRow
+              label="PRoot engine"
+              value={env?.hasProotBinary ? "Bundled (ready)" : "Not bundled"}
+            />
+            <Separator />
+            <StatusRow
+              label="Termux app"
+              value={env?.hasTermuxApp ? "Installed" : "Not detected"}
+            />
+            <Separator />
+            <StatusRow
+              label="Installed rootfs"
+              value={
+                env?.installedDistros.length
+                  ? env.installedDistros.join(", ")
+                  : "None"
+              }
+            />
+          </Card>
+
+          <View className="gap-sp-2">
+            <Text className="font-sans text-sm font-medium text-foreground dark:text-foreground-dark">
+              1. Linux Rootfs (PRoot Bootstrap)
+            </Text>
+            <Card className="gap-sp-3 p-sp-4">
+              <View className="flex-row gap-sp-2">
+                {LOCAL_LINUX_DISTROS.map((item) => (
+                  <Button
+                    key={item.id}
+                    className="flex-1"
+                    onPress={() => setSelectedDistro(item.id)}
+                    size="sm"
+                    variant={
+                      selectedDistro === item.id ? "default" : "outline"
+                    }
+                  >
+                    {item.id === "arch-arm64" ? "Arch Linux" : "Ubuntu 24.04"}
+                  </Button>
+                ))}
+              </View>
+              <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">
+                {distro.description}
+              </Text>
+              {progressLabel ? (
+                <Text className="font-sans text-xs text-foreground dark:text-foreground-dark">
+                  {progressLabel} ({Math.round(progress * 100)}%)
+                </Text>
+              ) : null}
+              <View className="flex-row gap-sp-2">
+                <Button
+                  className="flex-1"
+                  disabled={busyKey !== null}
+                  leftIcon={<Download color={theme.background} size={15} />}
+                  loading={busyKey === `download:${selectedDistro}`}
+                  onPress={() => {
+                    void handleDownloadDistro();
+                  }}
+                >
+                  {distroInstalled ? "Reinstall Rootfs" : "Download & Setup"}
+                </Button>
+                {distroInstalled ? (
+                  <Button
+                    disabled={busyKey !== null}
+                    leftIcon={<Trash2 color={theme.destructive} size={15} />}
+                    onPress={() => {
+                      void handleDeleteDistro();
+                    }}
+                    variant="outline"
+                  >
+                    Remove
+                  </Button>
+                ) : null}
+              </View>
+            </Card>
+          </View>
+
+          <View className="gap-sp-2">
+            <Text className="font-sans text-sm font-medium text-foreground dark:text-foreground-dark">
+              2. Install OpenCode, Codex, Antigravity &amp; Claude
+            </Text>
+            <Card className="overflow-hidden">
+              {LOCAL_CLI_TOOLS.map((tool, index) => {
+                const portOpen =
+                  tool.port !== null ? Boolean(portStatus[tool.port]) : false;
+                return (
+                  <View key={tool.id}>
+                    {index > 0 ? <Separator /> : null}
+                    <View className="gap-sp-2 p-sp-4">
+                      <View className="flex-row items-center justify-between gap-sp-2">
+                        <View className="min-w-0 flex-1">
+                          <Text className="font-sans text-base font-medium text-foreground dark:text-foreground-dark">
+                            {tool.label}
+                          </Text>
+                          <Text className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark">
+                            {tool.description}
+                          </Text>
+                        </View>
+                        {tool.port !== null ? (
+                          <View className="flex-row items-center gap-1 rounded-full border border-border px-2.5 py-1 dark:border-border-dark">
+                            {portOpen ? (
+                              <CheckCircle2 color={theme.accent} size={12} />
+                            ) : null}
+                            <Text className="font-mono text-xs text-muted-foreground dark:text-muted-foreground-dark">
+                              {portOpen
+                                ? `:${tool.port} live`
+                                : `:${tool.port}`}
+                            </Text>
+                          </View>
+                        ) : null}
+                      </View>
+                      <View className="flex-row gap-sp-2">
+                        <Button
+                          className="flex-1"
+                          disabled={busyKey !== null}
+                          leftIcon={<Download color={theme.text} size={14} />}
+                          onPress={() => handleInstallTool(tool)}
+                          size="sm"
+                          variant="outline"
+                        >
+                          Install
+                        </Button>
+                        <Button
+                          className="flex-1"
+                          disabled={busyKey !== null}
+                          leftIcon={<Play color={theme.background} size={14} />}
+                          onPress={() => handleLaunchTool(tool)}
+                          size="sm"
+                        >
+                          Run
+                        </Button>
+                      </View>
+                    </View>
+                  </View>
+                );
+              })}
+            </Card>
+
+            <Button
+              leftIcon={<Copy color={theme.text} size={14} />}
+              onPress={() => {
+                const script = buildTermuxAllInOneCommand({
+                  includeArchProot: true,
+                });
+                void Clipboard.setStringAsync(script).then(() => {
+                  Alert.alert(
+                    "Copied Termux Setup Script",
+                    "Paste into Termux to install PRoot, Arch Linux, OpenCode, Codex, and Claude Code.",
+                  );
+                });
+              }}
+              variant="outline"
+            >
+              Copy All-in-One Termux + Arch Setup Script
+            </Button>
+          </View>
+
+          <View className="gap-sp-2">
+            <Text className="font-sans text-sm font-medium text-foreground dark:text-foreground-dark">
+              3. Local Shell &amp; Logs
+            </Text>
+            <Card className="gap-sp-3 p-sp-4">
+              <View className="flex-row items-center gap-sp-2">
+                <Input
+                  className="flex-1"
+                  onChangeText={setCustomCommand}
+                  placeholder="Enter Linux/Termux command"
+                  value={customCommand}
+                />
+                <Button
+                  disabled={busyKey !== null || !customCommand.trim()}
+                  leftIcon={<Terminal color={theme.background} size={14} />}
+                  onPress={() => {
+                    void runShellCommand(customCommand.trim());
+                  }}
+                  size="sm"
+                >
+                  Run
+                </Button>
+              </View>
+              <ScrollView
+                ref={logScrollRef}
+                className="max-h-56 rounded-xl border border-border bg-background p-3 dark:border-border-dark dark:bg-background-dark"
+              >
+                <Text
+                  selectable
+                  className="font-mono text-xs text-foreground dark:text-foreground-dark"
+                >
+                  {logs.length > 0
+                    ? logs.join("\n")
+                    : "Logs will appear here when you download rootfs or run a CLI installer."}
+                </Text>
+              </ScrollView>
+            </Card>
+          </View>
+        </>
+      )}
+    </Container>
+  );
+}

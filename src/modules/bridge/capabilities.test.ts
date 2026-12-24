@@ -103,4 +103,15 @@ describe("phone bridge workspace tools", () => {
     expect(names).not.toContain("browser");
     expect(names).not.toContain("fetchPage");
   });
+
+  it("exposes the built-in browser tool over MCP when explicitly granted", async () => {
+    const tools = await createPhoneBridgeCapabilities({
+      grant: { folder: null, workspace: false, skills: false, browser: true },
+      repositories: {} as never,
+      onRecord: () => {},
+    });
+    const names = tools.map((tool) => tool.name);
+
+    expect(names).toContain("browser");
+  });
 });
