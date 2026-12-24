@@ -10,6 +10,9 @@
     "runtimeVersion": {
       "policy": "appVersion"
     },
+    "updates": {
+      "url": "https://u.expo.dev/d9aee4a4-500c-45c5-b803-5f77f6014b7c"
+    },
     "ios": {
       "icon": "./assets/expo.icon",
       "bundleIdentifier": "com.nexora.ai",
@@ -139,7 +142,11 @@
       "reactCompiler": true
     },
     "extra": {
-      "router": {}
-    }
+      "router": {},
+      "eas": {
+        "projectId": "d9aee4a4-500c-45c5-b803-5f77f6014b7c"
+      }
+    },
+    "owner": "stylesheet48s-team"
   }
 }

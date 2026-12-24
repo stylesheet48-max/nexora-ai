@@ -110,6 +110,7 @@ jobs:
           eas update \
             --branch production \
             --platform android \
+            --non-interactive \
             --message "${OTA_MESSAGE%%$'\n'*}"
 
       - name: Update release notes

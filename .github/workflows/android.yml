@@ -65,7 +65,7 @@ jobs:
 
       - name: Install EAS CLI
         if: steps.version.outputs.changed == 'true'
-        run: npm install -g eas-cli
+        run: npm install -g eas-cli@25.2.0
 
       - name: Build Android APK
         if: steps.version.outputs.changed == 'true'
