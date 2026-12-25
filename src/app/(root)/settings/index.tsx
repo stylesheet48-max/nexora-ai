@@ -206,6 +206,66 @@ export default function SettingsScreen() {
         />
         <Separator />
         <SettingsLinkRow
+          label="Backups & Restore"
+          onPress={() => router.push("/settings/backups" as never)}
+          value="Workspace ZIP"
+        />
+        <Separator />
+        <SettingsLinkRow
+          label="GitHub Integration"
+          onPress={() => router.push("/settings/github" as never)}
+          value="PAT & Clone"
+        />
+        <Separator />
+        <SettingsLinkRow
+          label="Private Space Vault"
+          onPress={() => router.push("/settings/private-space" as never)}
+          value="PIN & 2FA"
+        />
+        <Separator />
+        <SettingsLinkRow
+          label="Remote Servers & PC Bridge"
+          onPress={() => router.push("/settings/servers" as never)}
+          value="Local / SSH"
+        />
+        <Separator />
+        <SettingsLinkRow
+          label="Appearance, Glass UI & Themes"
+          onPress={() => router.push("/settings/appearance" as never)}
+          value="Glass · Pets"
+        />
+        <Separator />
+        <SettingsLinkRow
+          label="Wireless ADB Connect"
+          onPress={() => router.push("/settings/adb" as never)}
+          value="Pair · Debug"
+        />
+        <Separator />
+        <SettingsLinkRow
+          label="Linux X11 GUI Desktop"
+          onPress={() => router.push("/desktop" as never)}
+          value="noVNC :6080"
+        />
+        <Separator />
+        <SettingsLinkRow
+          label="Custom Slash Commands"
+          onPress={() => router.push("/settings/slash-commands" as never)}
+          value="Macros"
+        />
+        <Separator />
+        <SettingsLinkRow
+          label="Developer Logs"
+          onPress={() => router.push("/settings/developer-logs" as never)}
+          value="Console · Term"
+        />
+        <Separator />
+        <SettingsLinkRow
+          label="Bubble, Themes & Language"
+          onPress={() => router.push("/settings/localization" as never)}
+          value="EN / ಕನ್ನಡ"
+        />
+        <Separator />
+        <SettingsLinkRow
           label="Built-in tools"
           onPress={() => {
             router.push("/settings/tools");

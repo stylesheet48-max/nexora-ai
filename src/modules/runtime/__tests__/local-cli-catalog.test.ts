@@ -21,16 +21,26 @@ describe("local-cli-catalog", () => {
     );
   });
 
-  it("includes OpenCode, Codex, Antigravity, and Claude CLI installers", () => {
+  it("includes OpenCode, Codex, Antigravity, Claude, DeepSeek Harness (dsh), and NEXORA Daemon installers", () => {
     expect(LOCAL_CLI_TOOLS.map((t) => t.id)).toEqual([
       "opencode",
       "codex",
       "antigravity",
       "claude",
+      "dsh",
+      "nexora-daemon",
     ]);
     expect(getLocalCliToolDefinition("opencode").port).toBe(4096);
     expect(getLocalCliToolDefinition("antigravity").port).toBe(7801);
     expect(getLocalCliToolDefinition("claude").port).toBe(7802);
+    expect(getLocalCliToolDefinition("dsh").port).toBe(7803);
+    expect(getLocalCliToolDefinition("nexora-daemon").port).toBe(7810);
+    expect(getLinuxDistroDefinition("ubuntu-arm64").bootstrapCommand).toContain(
+      'APT::Sandbox::User "root"',
+    );
+    expect(getLinuxDistroDefinition("ubuntu-arm64").bootstrapCommand).toContain(
+      "latest-v22.x",
+    );
   });
 
   it("builds Termux setup script with optional Arch Linux PRoot install", () => {

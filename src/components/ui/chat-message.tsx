@@ -1,5 +1,7 @@
 import { useRecyclingState } from "@shopify/flash-list";
 import * as Clipboard from "expo-clipboard";
+import { GenerativeUiBlock } from "@/components/ui/generative-ui-block";
+import { isGenerativeUiLanguage } from "@/modules/miniapps/render-v1";
 import { File, Paths } from "expo-file-system";
 import * as LegacyFileSystem from "expo-file-system/legacy";
 import { Image } from "expo-image";
@@ -232,13 +234,14 @@ const MARKDOWN_RULES = {
   code_block: (node) => (
     <CopyableCodeBlock code={trimCodeBlock(node.content)} key={node.key} />
   ),
-  fence: (node) => (
-    <CopyableCodeBlock
-      code={trimCodeBlock(node.content)}
-      key={node.key}
-      language={getCodeLanguage(node)}
-    />
-  ),
+  fence: (node) => {
+    const lang = getCodeLanguage(node);
+    const code = trimCodeBlock(node.content);
+    if (isGenerativeUiLanguage(lang)) {
+      return <GenerativeUiBlock code={code} key={node.key} language={lang} />;
+    }
+    return <CopyableCodeBlock code={code} key={node.key} language={lang} />;
+  },
   math_block: (node) => (
     <Suspense
       key={node.key}

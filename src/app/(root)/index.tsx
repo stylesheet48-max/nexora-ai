@@ -69,6 +69,8 @@ import {
   subscribeToQuoteSelection,
 } from "quote-selection";
 
+import { BrainHubModal } from "@/components/chat/brain-hub-modal";
+import { ChatWallpaperBackdrop, ScreenPetBadge } from "@/components/ui/screen-pet";
 import { ComposerTip } from "@/components/chat/composer-tip";
 import { ContextBreakdownView } from "@/components/chat/context-breakdown";
 import { useStarterPrompts } from "@/modules/chat/use-starter-prompts";
@@ -160,6 +162,11 @@ import { useTheme } from "@/hooks/use-theme";
 import { useHarness } from "@/providers/harness-state";
 import { useVoiceInput } from "@/hooks/use-voice-input";
 import { useGeminiLiveCall } from "@/hooks/use-gemini-live-call";
+import {
+  registerNexoraBrainController,
+  type BrainScreenTarget,
+} from "@/modules/brain/brain-controller";
+import { captureWorkspaceCheckpoint } from "@/modules/checkpoints/checkpoint-store";
 import { listPrimaryAgents, resolveAgent } from "@/modules/agents/registry";
 import { detectFolderIntent } from "@/modules/chat/folder-intent";
 import {
@@ -287,7 +294,8 @@ export default function Screen() {
   const theme = useTheme();
   const keyboardVisible = useKeyboardState((state) => state.isVisible);
   const chatKeyboardStyle = useChatKeyboardStyle(keyboardVisible);
-  const { error } = useAppState();
+  const { error, memory } = useAppState();
+  const [brainHubOpen, setBrainHubOpen] = useState(false);
   // An empty harness error still renders the destructive border, leaving a thin
   // red line at the bottom of the chat. Only mount the banner for real text.
   const visibleError = error?.trim() ?? "";
@@ -387,6 +395,7 @@ export default function Screen() {
     conversations,
     currentSelectedAgentId,
     conversationAgentName,
+    renameConversation,
     selectConversation,
     setConversationAgent,
   } = useChat();
@@ -630,8 +639,9 @@ export default function Screen() {
           }
           includeBottomTabInset={false}
         >
+          <ChatWallpaperBackdrop />
           <View className="flex-row items-center justify-between gap-sp-3">
-            <View className="flex flex-row">
+            <View className="flex flex-row items-center gap-1">
               <SidebarTrigger accessibilityLabel="Open sidebar" />
               <Button
                 accessibilityLabel="New chat"
@@ -644,17 +654,30 @@ export default function Screen() {
               >
                 <Edit color={theme.text} size={22} />
               </Button>
+              <ScreenPetBadge />
             </View>
-            <Button
-              accessibilityLabel="Chat info"
-              onPress={() => {
-                setInfoDrawerOpen(true);
-              }}
-              size="icon"
-              variant="ghost"
-            >
-              <Info color={theme.text} size={20} />
-            </Button>
+            <View className="flex-row items-center gap-1">
+              <Button
+                accessibilityLabel="Open NEXORA Brain (Checkpoints, Teams, Global Context)"
+                onPress={() => {
+                  setBrainHubOpen(true);
+                }}
+                size="icon"
+                variant="ghost"
+              >
+                <Brain color={theme.text} size={20} />
+              </Button>
+              <Button
+                accessibilityLabel="Chat info"
+                onPress={() => {
+                  setInfoDrawerOpen(true);
+                }}
+                size="icon"
+                variant="ghost"
+              >
+                <Info color={theme.text} size={20} />
+              </Button>
+            </View>
           </View>
 
           <View className="relative flex-1">
@@ -1694,6 +1717,131 @@ const ChatInput = memo(function ChatInput({
     },
   });
 
+  useEffect(() => {
+    return registerNexoraBrainController({
+      listChats: () =>
+        conversations.map((c) => ({
+          id: c.id,
+          title: c.title,
+          pinned: Boolean(c.pinnedAt),
+          active: c.id === currentConversation?.id,
+          modelId: c.modelId ?? null,
+        })),
+      createChat: async (opts) => {
+        const created = await createConversation();
+        if (opts?.title?.trim()) {
+          await renameConversation(created.id, opts.title.trim());
+        }
+        if (opts?.prompt?.trim()) {
+          await onSend({
+            content: opts.prompt.trim(),
+            fileContextSource: "workspace",
+            selectedFileIds: [],
+          });
+        }
+        return { id: created.id, title: opts?.title?.trim() || created.title };
+      },
+      switchChat: async (conversationId) => {
+        await selectConversation(conversationId);
+        const found = conversations.find((c) => c.id === conversationId);
+        return { id: conversationId, title: found?.title ?? conversationId };
+      },
+      renameChat: async (title, conversationId) => {
+        const targetId = conversationId?.trim() || currentConversation?.id;
+        if (!targetId) throw new Error("No active conversation.");
+        await renameConversation(targetId, title);
+        return { id: targetId, title };
+      },
+      listModels: () => ({
+        currentEffort: reasoningEffort,
+        models: activeModels.map((m) => ({
+          providerId: m.providerId,
+          providerLabel: m.providerLabel,
+          modelId: m.modelId,
+          label: m.label,
+          active:
+            currentModel?.providerId === m.providerId &&
+            currentModel?.modelId === m.modelId,
+        })),
+      }),
+      setModelOrEffort: async ({ modelQuery, effort }) => {
+        let modelLabel: string | null = currentModel?.label ?? null;
+        if (modelQuery?.trim()) {
+          const q = modelQuery.trim().toLowerCase();
+          const match = activeModels.find(
+            (m) =>
+              m.modelId.toLowerCase() === q ||
+              m.label.toLowerCase() === q ||
+              m.label.toLowerCase().includes(q) ||
+              m.modelId.toLowerCase().includes(q),
+          );
+          if (!match) {
+            throw new Error(`No active model matched "${modelQuery}".`);
+          }
+          await selectModel(match);
+          modelLabel = match.label;
+        }
+        let nextEffort = reasoningEffort;
+        if (effort) {
+          await setReasoningEffort(effort);
+          nextEffort = effort;
+        }
+        return { modelLabel, effort: nextEffort };
+      },
+      openScreen: (screen: BrainScreenTarget) => {
+        const routeMap: Record<BrainScreenTarget, string> = {
+          chat: "/",
+          browser: "/browser",
+          terminal: "/terminal",
+          library: "/library",
+          settings: "/settings",
+          "local-runtime": "/settings/local-runtime",
+        };
+        router.push(routeMap[screen] as never);
+        return { screen };
+      },
+      resolvePendingApproval: async (decision) => {
+        if (!pendingToolApproval) {
+          return { resolved: false };
+        }
+        const toolName = pendingToolApproval.toolName;
+        if (decision === "approve") {
+          await approvePendingToolApproval();
+        } else {
+          await denyPendingToolApproval();
+        }
+        return { resolved: true, toolName };
+      },
+      dispatchPrompt: async (promptText) => {
+        await onSend({
+          content: promptText,
+          fileContextSource: "workspace",
+          selectedFileIds: [],
+        });
+      },
+      getMemoryMarkdown: () => memory?.content ?? null,
+    });
+  }, [
+    activeModels,
+    approvePendingToolApproval,
+    conversations,
+    createConversation,
+    currentConversation?.id,
+    currentModel?.label,
+    currentModel?.modelId,
+    currentModel?.providerId,
+    denyPendingToolApproval,
+    memory?.content,
+    onSend,
+    pendingToolApproval,
+    reasoningEffort,
+    renameConversation,
+    router,
+    selectConversation,
+    selectModel,
+    setReasoningEffort,
+  ]);
+
   const modelGroups = useMemo(() => {
     const groups = new Map<string, typeof activeModels>();
 
@@ -2015,6 +2163,11 @@ const ChatInput = memo(function ChatInput({
     try {
       scrollToEnd();
       await setSelectedFileIds([]);
+
+      await captureWorkspaceCheckpoint({
+        label: cleanPrompt.slice(0, 48) || "Turn snapshot",
+        conversationId: currentConversation?.id ?? null,
+      }).catch(() => {});
 
       await onSend({
         content: cleanPrompt,
@@ -3532,6 +3685,21 @@ const ChatInput = memo(function ChatInput({
         speakerOn={liveVoiceCall.speakerOn}
         status={liveVoiceCall.status}
         visible={liveVoiceCall.visible}
+      />
+
+      <BrainHubModal
+        conversationId={currentConversation?.id ?? null}
+        memoryMarkdown={memory?.content ?? null}
+        onClose={() => setBrainHubOpen(false)}
+        onDispatchPrompt={async (teamPrompt) => {
+          await onSend({
+            content: teamPrompt,
+            fileContextSource: "workspace",
+            selectedFileIds: [],
+          });
+        }}
+        onRefreshWorkspace={refreshWorkspaceFiles}
+        visible={brainHubOpen}
       />
     </View>
   );

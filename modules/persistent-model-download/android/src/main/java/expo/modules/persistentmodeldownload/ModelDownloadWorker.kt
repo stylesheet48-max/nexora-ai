@@ -69,6 +69,11 @@ class ModelDownloadWorker(
           target.delete()
         }
 
+        val staging = File(partial.path + ".parallel")
+        if (staging.exists()) {
+          staging.delete()
+        }
+
         if (expectedBytes > 0 && partial.length() > expectedBytes) {
           partial.delete()
         }
@@ -76,11 +81,16 @@ class ModelDownloadWorker(
         if (
           partial.exists() &&
           expectedBytes > 0 &&
-          partial.length() == expectedBytes &&
-          verifySha256(partial, sha256)
+          partial.length() == expectedBytes
         ) {
-          moveCompletedFile(partial, target)
-          return@withContext success(target.length(), target.length())
+          if (sha256.isNotBlank() && verifySha256(partial, sha256)) {
+            moveCompletedFile(partial, target)
+            return@withContext success(target.length(), target.length())
+          }
+          // Discard unverified or hash-mismatched full-size partial files so
+          // retries never send Range: bytes=<expectedBytes>- (HTTP 416) or
+          // promote an incomplete pre-allocated file when sha256 is empty.
+          partial.delete()
         }
 
         var bytesDownloaded = partial.takeIf { it.exists() }?.length() ?: 0L
@@ -297,7 +307,15 @@ class ModelDownloadWorker(
     totalBytes: Long,
     onProgress: suspend (Long) -> Unit,
   ) {
-    RandomAccessFile(partial, "rw").use { raf ->
+    // Stage parallel chunks in a dedicated file so an interrupted or killed
+    // attempt never leaves a full-size pre-allocated `.tmp` that looks complete.
+    val staging = File(partial.path + ".parallel")
+    if (staging.exists()) {
+      staging.delete()
+    }
+    var completed = false
+
+    RandomAccessFile(staging, "rw").use { raf ->
       raf.setLength(totalBytes)
     }
 
@@ -329,7 +347,7 @@ class ModelDownloadWorker(
                 throw IOException("Range request returned HTTP ${conn.responseCode}")
               }
               BufferedInputStream(conn.inputStream, STREAM_BUFFER_BYTES).use { input ->
-                RandomAccessFile(partial, "rw").use { raf ->
+                RandomAccessFile(staging, "rw").use { raf ->
                   raf.seek(start)
                   val buffer = ByteArray(STREAM_BUFFER_BYTES)
                   var remaining = end - start + 1L
@@ -353,8 +371,13 @@ class ModelDownloadWorker(
           }
         }
         jobs.awaitAll()
+        moveCompletedFile(staging, partial)
+        completed = true
       } finally {
         reporter.cancel()
+        if (!completed && staging.exists()) {
+          staging.delete()
+        }
       }
     }
   }

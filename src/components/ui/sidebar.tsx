@@ -212,7 +212,7 @@ export const Sidebar = forwardRef<ComponentRef<typeof View>, SidebarProps>(
       overlayClassName,
       showCloseButton = false,
       style,
-      width = 320,
+      width = 256,
       ...props
     },
     ref,
@@ -227,7 +227,7 @@ export const Sidebar = forwardRef<ComponentRef<typeof View>, SidebarProps>(
       return null;
     }
 
-    const panelWidth = Math.min(width, Math.max(viewportWidth - 24, 280));
+    const panelWidth = Math.min(width, Math.max(viewportWidth - 72, 236));
 
     return (
       <ReactNativeModal
@@ -255,7 +255,7 @@ export const Sidebar = forwardRef<ComponentRef<typeof View>, SidebarProps>(
           <Animated.View
             ref={ref}
             className={cn(
-              "border-border bg-card px-sp-4 dark:border-border-dark dark:bg-card-dark",
+              "border-r border-border/80 bg-card/90 px-3 dark:border-white/15 dark:bg-card-dark/88",
               className,
             )}
             style={[

@@ -32,17 +32,20 @@ import { useAppState } from "@/hooks/use-app-state";
 import { useChat } from "@/hooks/use-chat";
 import { usePathname, useRouter } from "expo-router";
 import {
+  Code2,
   Download,
   ChevronDown,
   Edit,
   EllipsisVertical,
   Globe,
   Library,
+  Palette,
   Pause,
   Pencil,
   Pin,
   PinOff,
   Settings2,
+  StickyNote,
   Terminal,
   Trash2,
   Upload,
@@ -50,6 +53,7 @@ import {
 } from "lucide-react-native";
 import { useState, memo, useCallback, useEffect, useMemo } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import Svg, { Circle, Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import Animated, {
   useAnimatedStyle,
   useDerivedValue,
@@ -218,34 +222,113 @@ export function AppSidebar() {
       });
   };
 
+  const sidebarQuickTiles = [
+    {
+      label: "Browser",
+      subtitle: "Chrome · Tabs",
+      path: "/browser",
+      active: pathname === "/browser",
+      icon: Globe,
+    },
+    {
+      label: "Code IDE",
+      subtitle: "Projects · Git",
+      path: "/ide",
+      active: pathname === "/ide",
+      icon: Code2,
+    },
+    {
+      label: "Terminal",
+      subtitle: "PRoot Shell",
+      path: "/terminal",
+      active: pathname === "/terminal",
+      icon: Terminal,
+    },
+    {
+      label: "Notes",
+      subtitle: "To-Do · Sync",
+      path: "/notes",
+      active: pathname === "/notes",
+      icon: StickyNote,
+    },
+    {
+      label: "Library",
+      subtitle: "Files · Apps",
+      path: "/library",
+      active: pathname === "/library",
+      icon: Library,
+    },
+    {
+      label: "Agents",
+      subtitle: "Harnesses",
+      path: "/settings/agents",
+      active: agentsActive,
+      icon: Users,
+    },
+    {
+      label: "Linux CLI",
+      subtitle: "Ubuntu · Arch",
+      path: "/settings/local-runtime",
+      active: pathname === "/settings/local-runtime",
+      icon: Terminal,
+    },
+    {
+      label: "Themes",
+      subtitle: "Glass · Pets",
+      path: "/settings/appearance",
+      active: pathname === "/settings/appearance",
+      icon: Palette,
+    },
+  ] as const;
+
   return (
     <>
-      <Sidebar>
-        <SidebarHeader className="min-h-8 flex-row items-center justify-between pb-0">
-          <Text
-            className="min-w-0 flex-1 font-sans text-2xl font-semibold text-foreground dark:text-foreground-dark"
-            numberOfLines={1}
-          >
-            NEXORA AI
-          </Text>
-          <View className="flex-row items-center gap-sp-1">
+      <Sidebar width={256}>
+        <SidebarHeader className="min-h-8 flex-row items-center justify-between pb-1">
+          <View className="min-w-0 flex-1 flex-row items-center gap-2">
+            <Svg height={24} viewBox="0 0 24 24" width={24}>
+              <Defs>
+                <LinearGradient id="nx-logo" x1="0" y1="0" x2="1" y2="1">
+                  <Stop offset="0%" stopColor="#3B82F6" />
+                  <Stop offset="100%" stopColor="#8B5CF6" />
+                </LinearGradient>
+              </Defs>
+              <Rect fill="url(#nx-logo)" height="22" rx="7" width="22" x="1" y="1" />
+              <Circle cx="12" cy="12" fill="#FFFFFF" opacity={0.9} r="4.5" />
+            </Svg>
+            <View className="min-w-0 flex-1">
+              <Text
+                className="font-sans text-sm font-bold text-foreground dark:text-foreground-dark"
+                numberOfLines={1}
+              >
+                NEXORA AI
+              </Text>
+              <Text
+                className="font-mono text-[10px] text-muted-foreground dark:text-muted-foreground-dark"
+                numberOfLines={1}
+              >
+                v3.4 · Glass Studio
+              </Text>
+            </View>
+          </View>
+          <View className="flex-row items-center gap-0.5">
             <SidebarClose asChild>
               <Button
                 accessibilityLabel="Import chat"
-                className="h-10 w-10 shrink-0"
+                className="h-8 w-8 shrink-0"
                 onPress={() => {
                   setImportDrawerOpen(true);
                 }}
-                size="icon"
+                size="icon-xs"
                 variant="ghost"
               >
-                <Upload color={theme.text} size={20} />
+                <Upload color={theme.text} size={16} />
               </Button>
             </SidebarClose>
             <SidebarClose asChild>
               <Button
                 accessibilityLabel="New chat"
-                className="h-10 w-10 shrink-0"
+                className="h-8 w-8 shrink-0"
                 onPress={() => {
                   createConversation()
                     .then(() => {
@@ -253,154 +336,68 @@ export function AppSidebar() {
                     })
                     .catch(console.error);
                 }}
-                size="icon"
+                size="icon-xs"
                 variant="ghost"
               >
-                <Edit color={theme.text} size={20} />
+                <Edit color={theme.text} size={16} />
               </Button>
             </SidebarClose>
           </View>
         </SidebarHeader>
         <SidebarContent>
           <SidebarGroup>
-            <SidebarMenu className="gap-1">
-              <SidebarMenuItem>
-                <SidebarClose asChild>
-                  <SidebarMenuButton
-                    className="!min-h-10 !px-0 !py-sp-1"
-                    isActive={pathname === "/library"}
-                    leftIcon={
-                      <Library
-                        color={
-                          pathname === "/library"
-                            ? theme.background
-                            : theme.text
+            <View className="flex-row flex-wrap gap-1.5">
+              {sidebarQuickTiles.map((tile) => {
+                const IconComp = tile.icon;
+                return (
+                  <SidebarClose key={tile.path} asChild>
+                    <Pressable
+                      className={cn(
+                        "w-[48%] flex-row items-center gap-1.5 rounded-xl border px-2 py-1.5",
+                        tile.active
+                          ? "border-foreground bg-foreground dark:border-foreground-dark dark:bg-foreground-dark"
+                          : "border-border/75 bg-background/60 dark:border-white/12 dark:bg-white/5",
+                      )}
+                      onPress={() => {
+                        if (pathname !== tile.path) {
+                          router.dismissTo("/");
+                          router.push(tile.path as never);
                         }
-                        size={20}
-                      />
-                    }
-                    onPress={() => {
-                      if (pathname !== "/library") {
-                        router.dismissTo("/");
-                        router.push("/library");
-                      }
-                    }}
-                  >
-                    <Text
-                      className={cn(
-                        "font-sans text-lg font-medium",
-                        pathname === "/library"
-                          ? "text-background dark:text-background-dark"
-                          : "text-foreground dark:text-foreground-dark",
-                      )}
+                      }}
                     >
-                      Library
-                    </Text>
-                  </SidebarMenuButton>
-                </SidebarClose>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarClose asChild>
-                  <SidebarMenuButton
-                    className="!min-h-10 !px-0 !py-sp-1"
-                    isActive={agentsActive}
-                    leftIcon={
-                      <Users
-                        color={agentsActive ? theme.background : theme.text}
-                        size={20}
+                      <IconComp
+                        color={tile.active ? theme.background : theme.accent}
+                        size={14}
                       />
-                    }
-                    onPress={() => {
-                      if (!agentsActive) {
-                        router.dismissTo("/");
-                        router.push("/settings/agents");
-                      }
-                    }}
-                  >
-                    <Text
-                      className={cn(
-                        "font-sans text-lg font-medium",
-                        agentsActive
-                          ? "text-background dark:text-background-dark"
-                          : "text-foreground dark:text-foreground-dark",
-                      )}
-                    >
-                      Agents
-                    </Text>
-                  </SidebarMenuButton>
-                </SidebarClose>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarClose asChild>
-                  <SidebarMenuButton
-                    className="!min-h-10 !px-0 !py-sp-1"
-                    isActive={pathname === "/browser"}
-                    leftIcon={
-                      <Globe
-                        color={
-                          pathname === "/browser"
-                            ? theme.background
-                            : theme.text
-                        }
-                        size={20}
-                      />
-                    }
-                    onPress={() => {
-                      if (pathname !== "/browser") {
-                        router.dismissTo("/");
-                        router.push("/browser" as never);
-                      }
-                    }}
-                  >
-                    <Text
-                      className={cn(
-                        "font-sans text-lg font-medium",
-                        pathname === "/browser"
-                          ? "text-background dark:text-background-dark"
-                          : "text-foreground dark:text-foreground-dark",
-                      )}
-                    >
-                      Browser
-                    </Text>
-                  </SidebarMenuButton>
-                </SidebarClose>
-              </SidebarMenuItem>
-              <SidebarMenuItem>
-                <SidebarClose asChild>
-                  <SidebarMenuButton
-                    className="!min-h-10 !px-0 !py-sp-1"
-                    isActive={pathname === "/settings/local-runtime"}
-                    leftIcon={
-                      <Terminal
-                        color={
-                          pathname === "/settings/local-runtime"
-                            ? theme.background
-                            : theme.text
-                        }
-                        size={20}
-                      />
-                    }
-                    onPress={() => {
-                      if (pathname !== "/settings/local-runtime") {
-                        router.dismissTo("/");
-                        router.push("/settings/local-runtime" as never);
-                      }
-                    }}
-                  >
-                    <Text
-                      className={cn(
-                        "font-sans text-lg font-medium",
-                        pathname === "/settings/local-runtime"
-                          ? "text-background dark:text-background-dark"
-                          : "text-foreground dark:text-foreground-dark",
-                      )}
-                    >
-                      Local Linux &amp; CLIs
-                    </Text>
-                  </SidebarMenuButton>
-                </SidebarClose>
-              </SidebarMenuItem>
-            </SidebarMenu>
+                      <View className="min-w-0 flex-1">
+                        <Text
+                          className={cn(
+                            "font-sans text-xs font-semibold leading-tight",
+                            tile.active
+                              ? "text-background dark:text-background-dark"
+                              : "text-foreground dark:text-foreground-dark",
+                          )}
+                          numberOfLines={1}
+                        >
+                          {tile.label}
+                        </Text>
+                        <Text
+                          className={cn(
+                            "font-mono text-[9px] leading-tight",
+                            tile.active
+                              ? "text-background/80 dark:text-background-dark/80"
+                              : "text-muted-foreground dark:text-muted-foreground-dark",
+                          )}
+                          numberOfLines={1}
+                        >
+                          {tile.subtitle}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  </SidebarClose>
+                );
+              })}
+            </View>
           </SidebarGroup>
           {pinnedConversations.length > 0 ? (
             <SidebarGroup>
@@ -505,18 +502,16 @@ export function AppSidebar() {
             </SidebarMenu>
           </SidebarGroup>
         </SidebarContent>
-        <SidebarFooter className="pt-0">
-          <View className="border-t border-border pt-sp-2 dark:border-border-dark">
+        <SidebarFooter className="pt-1">
+          <View className="border-t border-border/75 pt-2 dark:border-white/12">
             <SidebarClose asChild>
-              <SidebarMenuButton
-                className="!min-h-11 !py-sp-3"
-                isActive={settingsActive}
-                leftIcon={
-                  <Settings2
-                    color={settingsActive ? theme.background : theme.text}
-                    size={16}
-                  />
-                }
+              <Pressable
+                className={cn(
+                  "flex-row items-center gap-2 rounded-xl border px-2.5 py-2",
+                  settingsActive
+                    ? "border-foreground bg-foreground dark:border-foreground-dark dark:bg-foreground-dark"
+                    : "border-border/75 bg-background/60 dark:border-white/12 dark:bg-white/5",
+                )}
                 onPress={() => {
                   if (pathname !== "/settings") {
                     router.dismissTo("/");
@@ -524,8 +519,35 @@ export function AppSidebar() {
                   }
                 }}
               >
-                Settings
-              </SidebarMenuButton>
+                <Settings2
+                  color={settingsActive ? theme.background : theme.text}
+                  size={15}
+                />
+                <View className="min-w-0 flex-1">
+                  <Text
+                    className={cn(
+                      "font-sans text-xs font-semibold leading-tight",
+                      settingsActive
+                        ? "text-background dark:text-background-dark"
+                        : "text-foreground dark:text-foreground-dark",
+                    )}
+                    numberOfLines={1}
+                  >
+                    Settings
+                  </Text>
+                  <Text
+                    className={cn(
+                      "font-mono text-[9px] leading-tight",
+                      settingsActive
+                        ? "text-background/80 dark:text-background-dark/80"
+                        : "text-muted-foreground dark:text-muted-foreground-dark",
+                    )}
+                    numberOfLines={1}
+                  >
+                    Models · Keys · System
+                  </Text>
+                </View>
+              </Pressable>
             </SidebarClose>
           </View>
         </SidebarFooter>
@@ -634,19 +656,39 @@ const ConversationRow = memo(function ConversationRow({
           isActive={active}
           onPress={() => onSelect(conversation.id)}
         >
-          <View className="min-w-0 flex-1 flex-row items-center gap-sp-2">
-            <Text
-              className={cn(
-                "min-w-0 flex-1 font-sans text-sm font-medium",
-                active
-                  ? "text-background dark:text-background-dark"
-                  : "text-foreground dark:text-foreground-dark",
-              )}
-              numberOfLines={1}
-            >
-              {conversation.title}
-            </Text>
-            <View className="shrink-0 flex-row items-center justify-center gap-sp-2">
+          <View
+            className={cn(
+              "min-w-0 flex-1 flex-row items-center gap-2 rounded-xl border px-2 py-1.5",
+              active
+                ? "border-foreground bg-foreground dark:border-foreground-dark dark:bg-foreground-dark"
+                : "border-border/60 bg-background/50 dark:border-white/10 dark:bg-white/5",
+            )}
+          >
+            <View className="min-w-0 flex-1">
+              <Text
+                className={cn(
+                  "font-sans text-xs font-semibold leading-tight",
+                  active
+                    ? "text-background dark:text-background-dark"
+                    : "text-foreground dark:text-foreground-dark",
+                )}
+                numberOfLines={1}
+              >
+                {conversation.title}
+              </Text>
+              <Text
+                className={cn(
+                  "font-mono text-[9px] leading-tight",
+                  active
+                    ? "text-background/75 dark:text-background-dark/75"
+                    : "text-muted-foreground dark:text-muted-foreground-dark",
+                )}
+                numberOfLines={1}
+              >
+                {pinned ? "Pinned" : runStatus ? runStatus : "Chat"}
+              </Text>
+            </View>
+            <View className="shrink-0 flex-row items-center justify-center gap-1">
               {runStatus === "running" ||
               runStatus === "queued" ||
               runStatus === "resumable" ? (
@@ -658,7 +700,7 @@ const ConversationRow = memo(function ConversationRow({
                 runStatus === "waiting_for_question" ? (
                 <Pause
                   color={active ? theme.background : theme.textSecondary}
-                  size={14}
+                  size={13}
                 />
               ) : null}
               <ChatOptions

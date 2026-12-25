@@ -5,19 +5,33 @@ import {
   BROWSER_COMMAND_TIMEOUT_MS,
   BROWSER_MAX_SLICES,
   BROWSER_PAGE_LOAD_TIMEOUT_MS,
+  DEFAULT_NEW_TAB_URL,
   browserCommandBudgetMs,
   browserCommandTimeoutError,
   browserLoadTimeoutError,
+  clearBrowserHistory,
+  clearBrowserTabLogs,
   closeBrowserTab,
   createBrowserTab,
+  dispatchBrowserUiControl,
+  getBrowserBookmarks,
+  getBrowserConsoleLogs,
+  getBrowserHistory,
+  getBrowserNetworkLogs,
   getBrowserTab,
   getBrowserTabSnapshot,
   hasBrowserHost,
+  isNewTabUrl,
+  pushBrowserConsoleEntry,
+  pushBrowserNetworkEntry,
+  recordBrowserHistory,
   requestBrowserCommand,
   resetBrowserTabsForTests,
   setBrowserLockState,
   subscribeBrowser,
+  subscribeBrowserUiControl,
   switchBrowserTab,
+  toggleBrowserBookmark,
   updateBrowserTab,
   type BrowserCommandWithResult,
 } from "@/modules/preview/browser-session";
@@ -173,5 +187,60 @@ describe("browser multi-tab store", () => {
     updateBrowserTab("tab-1", { title: "NEXORA AI", consoleErrors: 3 });
     expect(getBrowserTab("tab-1").title).toBe("NEXORA AI");
     expect(getBrowserTab("tab-1").consoleErrors).toBe(3);
+
+    pushBrowserConsoleEntry("tab-1", {
+      level: "error",
+      message: "Boom",
+      timestamp: 1000,
+    });
+    pushBrowserNetworkEntry("tab-1", {
+      method: "GET",
+      url: "https://example.com/api",
+      status: 500,
+      durationMs: 42,
+      error: "HTTP 500",
+      timestamp: 1001,
+    });
+    expect(getBrowserConsoleLogs("tab-1")).toHaveLength(1);
+    expect(getBrowserNetworkLogs("tab-1")).toHaveLength(1);
+
+    clearBrowserTabLogs("tab-1");
+    expect(getBrowserConsoleLogs("tab-1")).toHaveLength(0);
+    expect(getBrowserNetworkLogs("tab-1")).toHaveLength(0);
+    expect(getBrowserTab("tab-1").consoleErrors).toBe(0);
+  });
+
+  it("opens new tabs on Chrome start page and tracks bookmarks, history, and direct UI controls", () => {
+    expect(DEFAULT_NEW_TAB_URL).toBe("nexora://newtab");
+    expect(isNewTabUrl(DEFAULT_NEW_TAB_URL)).toBe(true);
+    expect(isNewTabUrl("about:blank")).toBe(true);
+    expect(isNewTabUrl("https://www.google.com")).toBe(false);
+
+    const added = toggleBrowserBookmark("https://example.org/docs", "Docs");
+    expect(added).toBe(true);
+    expect(getBrowserBookmarks().some((b) => b.url === "https://example.org/docs")).toBe(
+      true,
+    );
+
+    recordBrowserHistory("https://example.org/docs", "Docs");
+    expect(getBrowserHistory()).toHaveLength(1);
+    clearBrowserHistory();
+    expect(getBrowserHistory()).toHaveLength(0);
+
+    const uiSpy = vi.fn();
+    const unsub = subscribeBrowserUiControl(uiSpy);
+    expect(
+      dispatchBrowserUiControl({
+        kind: "navigate",
+        tabId: "tab-1",
+        url: "https://www.google.com",
+      }),
+    ).toBe(true);
+    expect(uiSpy).toHaveBeenCalledWith({
+      kind: "navigate",
+      tabId: "tab-1",
+      url: "https://www.google.com",
+    });
+    unsub();
   });
 });

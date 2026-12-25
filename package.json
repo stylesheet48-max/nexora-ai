@@ -2,7 +2,7 @@
   "name": "nexora-ai",
   "description": "An AI agent that runs on your phone.",
   "main": "index.js",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.7",
     "@ai-sdk/google": "^4.0.6",
@@ -166,6 +166,8 @@
           "local-tts",
           "live-audio-playback",
           "local-linux-runtime",
+          "browser-cdp",
+          "floating-bubble",
           "share-target",
           "expo-ai-kit",
           "whisper.rn",

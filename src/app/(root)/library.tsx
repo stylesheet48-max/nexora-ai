@@ -6,18 +6,29 @@ import {
   ChevronLeft,
   File as FileIcon,
   Download,
+  Play,
+  Rocket,
   Trash2,
 } from "lucide-react-native";
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ActivityIndicator,
   Alert,
   Linking,
+  Modal,
   Platform,
   Pressable,
   Text,
   View,
 } from "react-native";
+import WebView from "react-native-webview";
+
+import {
+  deleteMiniApp,
+  listMiniApps,
+  subscribeMiniApps,
+  type MiniAppRecord,
+} from "@/modules/miniapps/miniapp-store";
 
 import { Container } from "@/components/shared/container";
 import { Button } from "@/components/ui/button";
@@ -49,12 +60,13 @@ import { useChat } from "@/hooks/use-chat";
 import { useTheme } from "@/hooks/use-theme";
 import { formatFileKindLabel } from "@/modules/files/file-type-label";
 
-type LibraryCategory = "all" | "images" | "docs";
+type LibraryCategory = "all" | "images" | "docs" | "miniapps";
 
 const CATEGORIES: { id: LibraryCategory; label: string }[] = [
   { id: "all", label: "All" },
   { id: "images", label: "Images" },
   { id: "docs", label: "Docs" },
+  { id: "miniapps", label: "Mini Apps" },
 ];
 
 export default function LibraryScreen() {
@@ -73,6 +85,13 @@ export default function LibraryScreen() {
   const [videoPreview, setVideoPreview] = useState<VideoPlayerTarget | null>(
     null,
   );
+  const [miniApps, setMiniApps] = useState<MiniAppRecord[]>([]);
+  const [activeMiniApp, setActiveMiniApp] = useState<MiniAppRecord | null>(null);
+
+  useEffect(() => {
+    void listMiniApps().then(setMiniApps);
+    return subscribeMiniApps(setMiniApps);
+  }, []);
 
   const isVideoFile = (file: WorkspaceFile) => {
     if (file.mimeType?.startsWith("video/")) {
@@ -282,7 +301,47 @@ export default function LibraryScreen() {
         })}
       </View>
 
-      {filteredFiles.length > 0 ? (
+      {category === "miniapps" ? (
+        <View className="min-h-0 flex-1 overflow-hidden rounded-card border border-border bg-card dark:border-border-dark dark:bg-card-dark">
+          {miniApps.map((app, index) => (
+            <View key={app.id}>
+              {index > 0 ? <Separator /> : null}
+              <View className="flex-row items-center gap-sp-3 px-sp-4 py-sp-3">
+                <View className="h-10 w-10 items-center justify-center rounded-xl bg-secondary dark:bg-secondary-dark">
+                  <Rocket color={theme.accent} size={18} />
+                </View>
+                <View className="min-w-0 flex-1 gap-0.5">
+                  <Text
+                    className="font-sans text-base font-medium text-foreground dark:text-foreground-dark"
+                    numberOfLines={1}
+                  >
+                    {app.name}
+                  </Text>
+                  <Text
+                    className="font-sans text-xs text-muted-foreground dark:text-muted-foreground-dark"
+                    numberOfLines={1}
+                  >
+                    {app.description}
+                  </Text>
+                </View>
+                <Button
+                  leftIcon={<Play color={theme.background} size={13} />}
+                  onPress={() => setActiveMiniApp(app)}
+                  size="sm"
+                >
+                  Open
+                </Button>
+                <Button
+                  leftIcon={<Trash2 color={theme.destructive} size={15} />}
+                  onPress={() => void deleteMiniApp(app.id)}
+                  size="icon-xs"
+                  variant="ghost"
+                />
+              </View>
+            </View>
+          ))}
+        </View>
+      ) : filteredFiles.length > 0 ? (
         category === "images" ? (
           <View className="min-h-0 flex-1 -mx-1">
             <LibraryImageGrid
@@ -338,6 +397,41 @@ export default function LibraryScreen() {
         video={videoPreview}
         onDismiss={() => setVideoPreview(null)}
       />
+      <Modal
+        animationType="slide"
+        onRequestClose={() => setActiveMiniApp(null)}
+        transparent={false}
+        visible={activeMiniApp !== null}
+      >
+        <Container
+          contentClassName="flex-1 gap-sp-2 py-sp-3"
+          includeBottomTabInset={false}
+        >
+          <View className="flex-row items-center justify-between">
+            <Text className="font-sans text-lg font-semibold text-foreground dark:text-foreground-dark">
+              {activeMiniApp?.name ?? "Mini App"}
+            </Text>
+            <Button
+              onPress={() => setActiveMiniApp(null)}
+              size="sm"
+              variant="outline"
+            >
+              Close
+            </Button>
+          </View>
+          {activeMiniApp ? (
+            <View className="flex-1 overflow-hidden rounded-2xl border border-border dark:border-border-dark">
+              <WebView
+                allowFileAccess={false}
+                javaScriptEnabled
+                originWhitelist={["about:*", "data:*"]}
+                source={{ html: activeMiniApp.html }}
+                style={{ flex: 1 }}
+              />
+            </View>
+          ) : null}
+        </Container>
+      </Modal>
     </Container>
   );
 }

@@ -18,6 +18,8 @@
       "local-tts": ["./modules/local-tts/index.ts"],
       "live-audio-playback": ["./modules/live-audio-playback/index.ts"],
       "local-linux-runtime": ["./modules/local-linux-runtime/index.ts"],
+      "browser-cdp": ["./modules/browser-cdp/index.ts"],
+      "floating-bubble": ["./modules/floating-bubble/index.ts"],
       "share-target": ["./modules/share-target/index.ts"],
       "bridge-network": ["./modules/bridge-network/index.ts"]
     }

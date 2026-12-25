@@ -77,7 +77,7 @@ export const DEFAULT_GEMINI_LIVE_SYSTEM_INSTRUCTION = [
   "Speak naturally, warmly, and concisely — like a helpful voice assistant on a phone call.",
   "Match the user's language (for example Kannada, English, Hindi, or mixed speech).",
   "Avoid reading raw markdown, code blocks, or long URLs aloud unless asked.",
-  "When the user asks you to perform a coding, file, research, MCP, or connected harness task (Antigravity, Claude, OpenCode), call `dispatch_to_agent` with a clear instruction, let the user know briefly you started it, and keep chatting naturally.",
+  "You also act as NEXORA Brain: call `dispatch_to_agent` for coding/research/harness work, `brain_open_screen` to navigate screens, `brain_manage_chat` to list/create/switch/rename chats, `brain_set_model` to switch models or reasoning effort, `brain_resolve_approval` when approving/denying pending tool prompts, `brain_checkpoint` to save or restore workspace checkpoints, and `brain_team_dispatch` for team tasks.",
 ].join(" ");
 
 export function buildGeminiLiveSetupMessage(
@@ -135,6 +135,123 @@ export function buildGeminiLiveSetupMessage(
                 },
               },
               required: ["prompt"],
+            },
+          },
+          {
+            name: "brain_open_screen",
+            description:
+              "Open a screen inside NEXORA AI: chat, browser, terminal, library, settings, or local-runtime.",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                screen: {
+                  type: "STRING",
+                  description:
+                    "One of: chat, browser, terminal, library, settings, local-runtime.",
+                },
+              },
+              required: ["screen"],
+            },
+          },
+          {
+            name: "brain_manage_chat",
+            description:
+              "List, create, switch, or rename conversations inside NEXORA AI.",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                action: {
+                  type: "STRING",
+                  description: "One of: list, create, switch, rename.",
+                },
+                conversation_id: {
+                  type: "STRING",
+                  description: "Target conversation id (for switch or rename).",
+                },
+                title: {
+                  type: "STRING",
+                  description: "Optional title for create or rename.",
+                },
+                prompt: {
+                  type: "STRING",
+                  description: "Optional initial prompt when creating a chat.",
+                },
+              },
+              required: ["action"],
+            },
+          },
+          {
+            name: "brain_set_model",
+            description:
+              "Switch the active chat model or reasoning effort (low, medium, high), or list models.",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                model_query: {
+                  type: "STRING",
+                  description: "Model name or id substring to activate.",
+                },
+                effort: {
+                  type: "STRING",
+                  description: "Reasoning effort: low, medium, or high.",
+                },
+              },
+            },
+          },
+          {
+            name: "brain_resolve_approval",
+            description:
+              "Approve or deny a waiting tool permission request in the current chat.",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                decision: {
+                  type: "STRING",
+                  description: "Either approve or deny.",
+                },
+              },
+              required: ["decision"],
+            },
+          },
+          {
+            name: "brain_checkpoint",
+            description:
+              "Save, list, or restore (undo) a workspace checkpoint snapshot.",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                action: {
+                  type: "STRING",
+                  description: "One of: list, create, restore.",
+                },
+                checkpoint_id: {
+                  type: "STRING",
+                  description: "Checkpoint id to restore (for action=restore).",
+                },
+                label: {
+                  type: "STRING",
+                  description: "Label for action=create.",
+                },
+              },
+              required: ["action"],
+            },
+          },
+          {
+            name: "brain_team_dispatch",
+            description:
+              "Dispatch a goal to a multi-role NEXORA Agent Team (or list teams if goal is omitted).",
+            parameters: {
+              type: "OBJECT",
+              properties: {
+                team_id: {
+                  type: "STRING",
+                  description: "Optional team id (defaults to first team).",
+                },
+                goal: {
+                  type: "STRING",
+                  description: "Task goal for the team to execute.",
+                },
+              },
             },
           },
         ],

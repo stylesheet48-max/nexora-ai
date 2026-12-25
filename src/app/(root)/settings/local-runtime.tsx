@@ -11,6 +11,7 @@ import {
   Square,
   Terminal,
   Trash2,
+  Wrench,
 } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, ScrollView, Text, View } from "react-native";
@@ -21,6 +22,7 @@ import {
 
 import { Container } from "@/components/shared/container";
 import { StatusRow } from "@/components/settings/provider-detail-rows";
+import { DiagnosticsHudCard } from "@/components/ui/diagnostics-hud";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -64,9 +66,12 @@ export default function LocalRuntimeSettingsScreen() {
     const info = await runtime.getEnvironmentInfo();
     setEnv(info);
 
-    const ports = LOCAL_CLI_TOOLS.map((tool) => tool.port).filter(
-      (port): port is number => port !== null,
-    );
+    const ports = [
+      ...LOCAL_CLI_TOOLS.map((tool) => tool.port).filter(
+        (port): port is number => port !== null,
+      ),
+      9222,
+    ];
     const checks = await Promise.all(
       ports.map(async (port) => ({
         port,
@@ -159,6 +164,12 @@ export default function LocalRuntimeSettingsScreen() {
           distro.bootstrapCommand,
         );
         appendLog(`[exit ${res.exitCode}] Bootstrap finished.`);
+        if (res.exitCode !== 0) {
+          Alert.alert(
+            "Bootstrap incomplete",
+            `Distro extracted, but bootstrap exited with code ${res.exitCode}. Check network connectivity and tap "Repair & Bootstrap".`,
+          );
+        }
       } else {
         appendLog(
           "[info] Rootfs extracted. Bundled libproot.so is not present in this APK, so use Termux mode below to run packages immediately.",
@@ -172,6 +183,38 @@ export default function LocalRuntimeSettingsScreen() {
     } finally {
       setBusyKey(null);
       setProgressLabel(null);
+    }
+  };
+
+  const handleRepairAndBootstrap = async () => {
+    if (!runtime || !distroInstalled) return;
+    setBusyKey(`repair:${selectedDistro}`);
+    try {
+      appendLog(`$ refreshing DNS, APT sandbox & PRoot config for ${selectedDistro}...`);
+      await runtime.repairRootfsConfig?.(selectedDistro);
+      if (env?.hasProotBinary) {
+        appendLog(`$ ${distro.bootstrapCommand}`);
+        const res = await runtime.execCommand(
+          selectedDistro,
+          distro.bootstrapCommand,
+        );
+        appendLog(`[exit ${res.exitCode}] Repair & bootstrap finished.`);
+        if (res.exitCode !== 0) {
+          Alert.alert(
+            "Bootstrap failed",
+            `Command exited with code ${res.exitCode}. Review the logs below.`,
+          );
+        }
+      } else {
+        appendLog("[ok] Refreshed DNS & PRoot rootfs configuration.");
+      }
+      await refreshState();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendLog(`[error] ${message}`);
+      Alert.alert("Repair failed", message);
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -398,6 +441,19 @@ export default function LocalRuntimeSettingsScreen() {
                 {distroInstalled ? (
                   <Button
                     disabled={busyKey !== null}
+                    leftIcon={<Wrench color={theme.text} size={15} />}
+                    loading={busyKey === `repair:${selectedDistro}`}
+                    onPress={() => {
+                      void handleRepairAndBootstrap();
+                    }}
+                    variant="outline"
+                  >
+                    Repair &amp; Bootstrap
+                  </Button>
+                ) : null}
+                {distroInstalled ? (
+                  <Button
+                    disabled={busyKey !== null}
                     leftIcon={<Trash2 color={theme.destructive} size={15} />}
                     onPress={() => {
                       void handleDeleteDistro();
@@ -515,6 +571,17 @@ export default function LocalRuntimeSettingsScreen() {
             >
               Copy All-in-One Termux + Arch Setup Script
             </Button>
+          </View>
+
+          <View className="gap-sp-2">
+            <DiagnosticsHudCard
+              bridgeUrl={bridge.sharing?.url ?? null}
+              env={env}
+              onRefresh={() => {
+                void refreshState();
+              }}
+              portStatus={portStatus}
+            />
           </View>
 
           <View className="gap-sp-2">

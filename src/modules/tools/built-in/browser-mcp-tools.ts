@@ -371,6 +371,42 @@ export function createBrowserMcpTools({
       ),
   });
 
+  const browser_get_network_logs = tool({
+    description: "Read recent fetch and XHR HTTP requests captured from the target browser tab.",
+    inputSchema: z.object({
+      tab_id: z.string().optional(),
+      limit: z.number().int().min(1).max(120).optional(),
+    }),
+    execute: async (
+      input: { tab_id?: string; limit?: number },
+      { abortSignal }: { abortSignal?: AbortSignal },
+    ) =>
+      runBrowserTool(
+        "browser_get_network_logs",
+        { kind: "get_network_logs", tabId: input.tab_id, limit: input.limit },
+        onRecord,
+        abortSignal,
+      ),
+  });
+
+  const browser_toggle_devtools = tool({
+    description: "Show or hide the in-app Eruda DevTools inspector on the target browser tab.",
+    inputSchema: z.object({
+      tab_id: z.string().optional(),
+      show: z.boolean().optional(),
+    }),
+    execute: async (
+      input: { tab_id?: string; show?: boolean },
+      { abortSignal }: { abortSignal?: AbortSignal },
+    ) =>
+      runBrowserTool(
+        "browser_toggle_devtools",
+        { kind: "toggle_devtools", tabId: input.tab_id, show: input.show },
+        onRecord,
+        abortSignal,
+      ),
+  });
+
   const browser_set_view_mode = tool({
     description: "Switch a browser tab between mobile and desktop view mode.",
     inputSchema: z.object({
@@ -420,6 +456,8 @@ export function createBrowserMcpTools({
     browser_form_input,
     browser_eval_js,
     browser_get_console_logs,
+    browser_get_network_logs,
+    browser_toggle_devtools,
     browser_set_view_mode,
     browser_lock,
   };

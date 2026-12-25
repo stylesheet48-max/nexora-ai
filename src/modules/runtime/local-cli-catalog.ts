@@ -10,7 +10,13 @@ export type LinuxDistroDefinition = {
   bootstrapCommand: string;
 };
 
-export type LocalCliToolId = "opencode" | "codex" | "antigravity" | "claude";
+export type LocalCliToolId =
+  | "opencode"
+  | "codex"
+  | "antigravity"
+  | "claude"
+  | "dsh"
+  | "nexora-daemon";
 
 export type LocalCliToolDefinition = {
   id: LocalCliToolId;
@@ -57,14 +63,20 @@ export const LOCAL_LINUX_DISTROS: readonly LinuxDistroDefinition[] = [
       "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/SHA256SUMS",
     bootstrapCommand: [
       "export DEBIAN_FRONTEND=noninteractive",
+      "mkdir -p /etc/apt/apt.conf.d /root/.local/bin",
+      "printf 'APT::Sandbox::User \"root\";\\nAcquire::Retries \"3\";\\n' > /etc/apt/apt.conf.d/01-nexora-proot",
       "apt-get update -o Acquire::Retries=3",
-      "apt-get install -y --no-install-recommends curl git ca-certificates nodejs npm",
+      "apt-get install -y --no-install-recommends curl git ca-certificates xz-utils",
+      "(if [ \"$(node -p 'parseInt(process.versions.node,10)' 2>/dev/null || echo 0)\" -lt 22 ]; then DIST=https://nodejs.org/dist/latest-v22.x; FILE=$(curl -fsSL \"$DIST/SHASUMS256.txt\" | awk '/linux-arm64\\.tar\\.xz$/ {print $2; exit}'); { [ -n \"$FILE\" ] && curl -fSL --retry 3 \"$DIST/$FILE\" -o /tmp/node22.tar.xz && tar -xJf /tmp/node22.tar.xz -C /usr/local --strip-components=1 && rm -f /tmp/node22.tar.xz; } || apt-get install -y --no-install-recommends nodejs npm; fi)",
       "npm install -g --no-audit --no-fund pnpm",
+      "node -v && npm -v && pnpm -v",
     ].join(" && "),
   },
 ] as const;
 
-const FAST_NPM_FLAGS = "--no-audit --no-fund --prefer-offline";
+const FAST_NPM_FLAGS = "--no-audit --no-fund";
+const NPM_BOOTSTRAP_GUARD =
+  "(command -v npm >/dev/null 2>&1 || { echo 'Error: Node.js/npm missing. Tap Repair & Bootstrap first.'; exit 1; })";
 
 export const LOCAL_CLI_TOOLS: readonly LocalCliToolDefinition[] = [
   {
@@ -72,7 +84,7 @@ export const LOCAL_CLI_TOOLS: readonly LocalCliToolDefinition[] = [
     label: "OpenCode",
     description: "OpenCode coding agent + local server on port 4096.",
     packageName: "opencode-ai",
-    installCommand: `npm install -g ${FAST_NPM_FLAGS} opencode-ai && opencode --version`,
+    installCommand: `${NPM_BOOTSTRAP_GUARD} && npm install -g ${FAST_NPM_FLAGS} opencode-ai && opencode --version`,
     termuxInstallCommand: `pkg update -y && pkg install -y nodejs-lts git && npm install -g ${FAST_NPM_FLAGS} opencode-ai`,
     launchCommand: "opencode serve --hostname 127.0.0.1 --port 4096",
     port: 4096,
@@ -84,7 +96,7 @@ export const LOCAL_CLI_TOOLS: readonly LocalCliToolDefinition[] = [
     label: "Codex CLI",
     description: "OpenAI Codex CLI agent inside your local Linux / Termux shell.",
     packageName: "@openai/codex",
-    installCommand: `npm install -g ${FAST_NPM_FLAGS} @openai/codex && codex --version`,
+    installCommand: `${NPM_BOOTSTRAP_GUARD} && npm install -g ${FAST_NPM_FLAGS} @openai/codex && codex --version`,
     termuxInstallCommand: `pkg update -y && pkg install -y nodejs-lts git && npm install -g ${FAST_NPM_FLAGS} @openai/codex`,
     launchCommand: "codex",
     port: null,
@@ -97,10 +109,11 @@ export const LOCAL_CLI_TOOLS: readonly LocalCliToolDefinition[] = [
     description: "Google Antigravity ACP harness + local bridge on port 7801.",
     packageName: "mabridge",
     installCommand:
-      "curl -fsSL https://raw.githubusercontent.com/stylesheet48-max/nexora-ai/main/tools/install.sh | sh",
+      "curl -fsSL https://raw.githubusercontent.com/stylesheet48-max/nexora-ai/main/tools/install.sh | MAB_SKIP_QR=1 sh && command -v mabridge",
     termuxInstallCommand:
-      "pkg update -y && pkg install -y nodejs-lts git curl && curl -fsSL https://raw.githubusercontent.com/stylesheet48-max/nexora-ai/main/tools/install.sh | sh",
-    launchCommand: "mabridge --no-pair",
+      "pkg update -y && pkg install -y nodejs-lts git curl && curl -fsSL https://raw.githubusercontent.com/stylesheet48-max/nexora-ai/main/tools/install.sh | MAB_SKIP_QR=1 sh",
+    launchCommand:
+      "mabridge --harness antigravity --host 127.0.0.1 --port 7801 --no-pair",
     port: 7801,
     harnessId: "antigravity",
     localUrl: "http://127.0.0.1:7801",
@@ -110,12 +123,41 @@ export const LOCAL_CLI_TOOLS: readonly LocalCliToolDefinition[] = [
     label: "Claude Code",
     description: "Anthropic Claude Code CLI + local ACP bridge on port 7802.",
     packageName: "@anthropic-ai/claude-code",
-    installCommand: `npm install -g ${FAST_NPM_FLAGS} @anthropic-ai/claude-code && claude --version`,
-    termuxInstallCommand: `pkg update -y && pkg install -y nodejs-lts git && npm install -g ${FAST_NPM_FLAGS} @anthropic-ai/claude-code`,
-    launchCommand: "mabridge --no-pair",
+    installCommand: `${NPM_BOOTSTRAP_GUARD} && npm install -g ${FAST_NPM_FLAGS} @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp && (command -v mabridge >/dev/null 2>&1 || curl -fsSL https://raw.githubusercontent.com/stylesheet48-max/nexora-ai/main/tools/install.sh | MAB_SKIP_QR=1 sh) && claude --version`,
+    termuxInstallCommand: `pkg update -y && pkg install -y nodejs-lts git curl && npm install -g ${FAST_NPM_FLAGS} @anthropic-ai/claude-code @agentclientprotocol/claude-agent-acp && (command -v mabridge >/dev/null 2>&1 || curl -fsSL https://raw.githubusercontent.com/stylesheet48-max/nexora-ai/main/tools/install.sh | MAB_SKIP_QR=1 sh)`,
+    launchCommand:
+      "mabridge --harness claude --host 127.0.0.1 --port 7802 --no-pair",
     port: 7802,
     harnessId: "claude",
     localUrl: "http://127.0.0.1:7802",
+  },
+  {
+    id: "dsh",
+    label: "DeepSeek Harness (dsh)",
+    description:
+      "Multi-provider CLI harness supporting DeepSeek, OpenAI, Anthropic, and Gemini endpoints on port 7803.",
+    packageName: "dsh-ai",
+    installCommand: `${NPM_BOOTSTRAP_GUARD} && npm install -g ${FAST_NPM_FLAGS} dsh-ai && dsh --version`,
+    termuxInstallCommand: `pkg update -y && pkg install -y nodejs-lts git && npm install -g ${FAST_NPM_FLAGS} dsh-ai`,
+    launchCommand: "dsh serve --port 7803",
+    port: 7803,
+    harnessId: null,
+    localUrl: "http://127.0.0.1:7803",
+  },
+  {
+    id: "nexora-daemon",
+    label: "NEXORA Backend Daemon",
+    description:
+      "Lightweight local backend service (fs, git, search, ports) on port 7810.",
+    packageName: "nexora-daemon",
+    installCommand:
+      "mkdir -p /root/.local/bin && curl -fsSL https://raw.githubusercontent.com/stylesheet48-max/nexora-ai/main/tools/nexora-daemon/daemon.mjs -o /root/.local/bin/nexora-daemon && chmod +x /root/.local/bin/nexora-daemon && node -c /root/.local/bin/nexora-daemon",
+    termuxInstallCommand:
+      "pkg install -y nodejs-lts curl && mkdir -p $HOME/.local/bin && curl -fsSL https://raw.githubusercontent.com/stylesheet48-max/nexora-ai/main/tools/nexora-daemon/daemon.mjs -o $HOME/.local/bin/nexora-daemon && chmod +x $HOME/.local/bin/nexora-daemon",
+    launchCommand: "node /root/.local/bin/nexora-daemon",
+    port: 7810,
+    harnessId: null,
+    localUrl: "http://127.0.0.1:7810",
   },
 ] as const;
 
@@ -254,10 +296,11 @@ oc.mcp.nexora_phone = {
 };
 fs.writeFileSync(ocFile, JSON.stringify(oc, null, 2));
 
-// 3. Claude Code (~/.claude.json) & Antigravity (~/.gemini/antigravity/mcp_config.json)
+// 3. Claude Code (~/.claude.json), Antigravity (~/.gemini/antigravity/mcp_config.json) & DeepSeek Harness (~/.dsh/mcp_config.json)
 for (const target of [
   path.join(home, ".claude.json"),
   path.join(home, ".gemini", "antigravity", "mcp_config.json"),
+  path.join(home, ".dsh", "mcp_config.json"),
 ]) {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   const json = fs.existsSync(target) ? JSON.parse(fs.readFileSync(target, "utf8")) : {};

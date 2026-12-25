@@ -16,19 +16,54 @@ export type BrowserConsoleEntry = {
   timestamp: number;
 };
 
+export type BrowserNetworkEntry = {
+  method: string;
+  url: string;
+  status: number;
+  durationMs: number;
+  error: string | null;
+  timestamp: number;
+};
+
 export type BrowserTab = {
   id: string;
   url: string;
   title: string | null;
   viewMode: BrowserViewMode;
   isLoading: boolean;
+  progress: number;
   canGoBack: boolean;
   canGoForward: boolean;
   lockedByAgent: boolean;
+  devtoolsOpen: boolean;
   consoleErrors: number;
   networkErrors: number;
   createdAt: number;
 };
+
+export type BrowserBookmark = {
+  id: string;
+  title: string;
+  url: string;
+  createdAt: number;
+};
+
+export type BrowserHistoryEntry = {
+  url: string;
+  title: string | null;
+  visitedAt: number;
+};
+
+export type BrowserUiControlAction =
+  | { kind: "navigate"; tabId: string; url: string }
+  | { kind: "back"; tabId: string }
+  | { kind: "forward"; tabId: string }
+  | { kind: "reload"; tabId: string }
+  | { kind: "stop"; tabId: string }
+  | { kind: "set_view_mode"; tabId: string; mode: BrowserViewMode }
+  | { kind: "find_in_page"; tabId: string; query: string }
+  | { kind: "toggle_devtools"; tabId: string; show?: boolean }
+  | { kind: "run_extension"; tabId: string; name?: string; code: string };
 
 export type BrowserViewportRect = {
   visible: boolean;
@@ -78,6 +113,9 @@ export type BrowserCommand =
   | { kind: "form_input"; tabId?: string; ref: string; value: string | boolean }
   | { kind: "eval_js"; tabId?: string; code: string }
   | { kind: "get_console_logs"; tabId?: string; limit?: number }
+  | { kind: "get_network_logs"; tabId?: string; limit?: number }
+  | { kind: "toggle_devtools"; tabId?: string; show?: boolean }
+  | { kind: "run_extension"; tabId?: string; name?: string; code: string }
   | {
       kind: "computer";
       tabId?: string;
@@ -112,6 +150,9 @@ export type BrowserCommandResult =
   | ({ kind: "form_input"; ref: string; updated: boolean } & BrowserTarget)
   | ({ kind: "eval_js"; value: unknown } & BrowserTarget)
   | ({ kind: "get_console_logs"; logs: BrowserConsoleEntry[] } & BrowserTarget)
+  | ({ kind: "get_network_logs"; requests: BrowserNetworkEntry[] } & BrowserTarget)
+  | ({ kind: "toggle_devtools"; visible: boolean } & BrowserTarget)
+  | ({ kind: "run_extension"; extension: string; value: unknown } & BrowserTarget)
   | ({ kind: "computer"; action: BrowserComputerAction; detail: string; screenshot?: BrowserCommandScreenshotPayload } & BrowserTarget)
   | ({
       kind: "screenshot";
@@ -148,9 +189,26 @@ export type BrowserTabSnapshot = {
 type BrowserCommandListener = (job: BrowserCommandWithResult) => void;
 type BrowserTabsListener = (snapshot: BrowserTabSnapshot) => void;
 type BrowserViewportListener = (viewport: BrowserViewportRect) => void;
+type BrowserUiControlListener = (action: BrowserUiControlAction) => void;
 
-export const DEFAULT_NEW_TAB_URL = "https://github.com/stylesheet48-max/nexora-ai";
+export const DEFAULT_NEW_TAB_URL = "nexora://newtab";
 export const MAX_BROWSER_TABS = 12;
+
+export const QUICK_DIAL_SITES: readonly { title: string; url: string }[] = [
+  { title: "Google", url: "https://www.google.com" },
+  { title: "YouTube", url: "https://m.youtube.com" },
+  { title: "GitHub", url: "https://github.com" },
+  { title: "Hugging Face", url: "https://huggingface.co" },
+  { title: "DeepSeek", url: "https://chat.deepseek.com" },
+  { title: "ChatGPT", url: "https://chatgpt.com" },
+  { title: "Claude", url: "https://claude.ai" },
+  { title: "Wikipedia", url: "https://en.wikipedia.org" },
+];
+
+export function isNewTabUrl(url: string | null | undefined): boolean {
+  const clean = (url ?? "").trim().toLowerCase();
+  return !clean || clean === "nexora://newtab" || clean === "about:blank";
+}
 
 let tabCounter = 1;
 let jobCounter = 0;
@@ -159,12 +217,14 @@ function makeInitialTab(url = DEFAULT_NEW_TAB_URL, viewMode: BrowserViewMode = "
   return {
     id: `tab-${tabCounter++}`,
     url,
-    title: null,
+    title: url === DEFAULT_NEW_TAB_URL ? "New Tab" : null,
     viewMode,
     isLoading: false,
+    progress: 0,
     canGoBack: false,
     canGoForward: false,
     lockedByAgent: false,
+    devtoolsOpen: false,
     consoleErrors: 0,
     networkErrors: 0,
     createdAt: Date.now(),
@@ -184,6 +244,15 @@ let viewportState: BrowserViewportRect = {
 const listeners = new Set<BrowserCommandListener>();
 const tabListeners = new Set<BrowserTabsListener>();
 const viewportListeners = new Set<BrowserViewportListener>();
+const uiControlListeners = new Set<BrowserUiControlListener>();
+
+let bookmarksState: BrowserBookmark[] = [
+  { id: "bm-google", title: "Google", url: "https://www.google.com", createdAt: 1 },
+  { id: "bm-github", title: "GitHub", url: "https://github.com", createdAt: 2 },
+  { id: "bm-youtube", title: "YouTube", url: "https://m.youtube.com", createdAt: 3 },
+];
+let historyState: BrowserHistoryEntry[] = [];
+const MAX_HISTORY_ENTRIES = 80;
 
 function notifyTabs() {
   const snapshot: BrowserTabSnapshot = {
@@ -270,6 +339,8 @@ export function closeBrowserTab(tabId?: string): {
   tabs: BrowserTab[];
 } {
   const target = getBrowserTab(tabId);
+  consoleLogsByTab.delete(target.id);
+  networkLogsByTab.delete(target.id);
   const remaining = tabsState.filter((tab) => tab.id !== target.id);
   if (remaining.length === 0) {
     const fresh = makeInitialTab("about:blank");
@@ -303,6 +374,38 @@ export function updateBrowserTab(
   return updated;
 }
 
+const MAX_LOG_ENTRIES = 120;
+const consoleLogsByTab = new Map<string, BrowserConsoleEntry[]>();
+const networkLogsByTab = new Map<string, BrowserNetworkEntry[]>();
+
+export function pushBrowserConsoleEntry(tabId: string, entry: BrowserConsoleEntry) {
+  const current = consoleLogsByTab.get(tabId) ?? [];
+  consoleLogsByTab.set(tabId, [...current.slice(-(MAX_LOG_ENTRIES - 1)), entry]);
+}
+
+export function getBrowserConsoleLogs(tabId?: string, limit = 50): BrowserConsoleEntry[] {
+  const id = getBrowserTab(tabId).id;
+  const entries = consoleLogsByTab.get(id) ?? [];
+  return entries.slice(-Math.max(1, Math.min(limit, MAX_LOG_ENTRIES)));
+}
+
+export function pushBrowserNetworkEntry(tabId: string, entry: BrowserNetworkEntry) {
+  const current = networkLogsByTab.get(tabId) ?? [];
+  networkLogsByTab.set(tabId, [...current.slice(-(MAX_LOG_ENTRIES - 1)), entry]);
+}
+
+export function getBrowserNetworkLogs(tabId?: string, limit = 50): BrowserNetworkEntry[] {
+  const id = getBrowserTab(tabId).id;
+  const entries = networkLogsByTab.get(id) ?? [];
+  return entries.slice(-Math.max(1, Math.min(limit, MAX_LOG_ENTRIES)));
+}
+
+export function clearBrowserTabLogs(tabId: string) {
+  consoleLogsByTab.delete(tabId);
+  networkLogsByTab.delete(tabId);
+  updateBrowserTab(tabId, { consoleErrors: 0, networkErrors: 0 });
+}
+
 export function setBrowserLockState(locked: boolean, tabId?: string): string | null {
   if (!locked && !tabId) {
     tabsState = tabsState.map((tab) =>
@@ -321,7 +424,71 @@ export function resetBrowserTabsForTests() {
   tabsState = [makeInitialTab()];
   activeTabIdState = tabsState[0].id;
   viewportState = { visible: false, top: 0, left: 0, width: 0, height: 0 };
+  consoleLogsByTab.clear();
+  networkLogsByTab.clear();
+  historyState = [];
   notifyTabs();
+}
+
+export function getBrowserBookmarks(): BrowserBookmark[] {
+  return bookmarksState.map((b) => ({ ...b }));
+}
+
+export function isBookmarkedUrl(url: string): boolean {
+  const clean = url.trim();
+  return bookmarksState.some((b) => b.url === clean);
+}
+
+export function toggleBrowserBookmark(url: string, title?: string | null): boolean {
+  const clean = url.trim();
+  if (!clean || isNewTabUrl(clean)) return false;
+  const exists = bookmarksState.some((b) => b.url === clean);
+  if (exists) {
+    bookmarksState = bookmarksState.filter((b) => b.url !== clean);
+    notifyTabs();
+    return false;
+  }
+  const label = title?.trim() || clean.replace(/^https?:\/\//i, "").split("/")[0] || clean;
+  bookmarksState = [
+    { id: `bm-${Date.now()}`, title: label, url: clean, createdAt: Date.now() },
+    ...bookmarksState,
+  ];
+  notifyTabs();
+  return true;
+}
+
+export function recordBrowserHistory(url: string, title?: string | null) {
+  const clean = url.trim();
+  if (!clean || !/^https?:\/\//i.test(clean)) return;
+  const deduped = historyState.filter((item) => item.url !== clean);
+  historyState = [
+    { url: clean, title: title?.trim() || null, visitedAt: Date.now() },
+    ...deduped,
+  ].slice(0, MAX_HISTORY_ENTRIES);
+}
+
+export function getBrowserHistory(limit = 30): BrowserHistoryEntry[] {
+  return historyState.slice(0, Math.max(1, limit)).map((h) => ({ ...h }));
+}
+
+export function clearBrowserHistory() {
+  historyState = [];
+  notifyTabs();
+}
+
+export function subscribeBrowserUiControl(listener: BrowserUiControlListener): () => void {
+  uiControlListeners.add(listener);
+  return () => {
+    uiControlListeners.delete(listener);
+  };
+}
+
+export function dispatchBrowserUiControl(action: BrowserUiControlAction): boolean {
+  if (uiControlListeners.size === 0) return false;
+  for (const listener of [...uiControlListeners]) {
+    listener(action);
+  }
+  return true;
 }
 
 export function getBrowserViewport(): BrowserViewportRect {

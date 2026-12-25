@@ -12,7 +12,7 @@ export const Card = forwardRef<View, CardProps>(({ className, ...props }, ref) =
   <View
     ref={ref}
     className={cn(
-      'rounded-card border border-border bg-card dark:border-border-dark dark:bg-card-dark',
+      'rounded-2xl border border-border/75 bg-card/80 dark:border-white/15 dark:bg-card-dark/75',
       className
     )}
     {...props}

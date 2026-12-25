@@ -2,7 +2,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
 import { getLiveAudioPlaybackModule } from "live-audio-playback";
 import { secureSecretStore } from "@/core/services/secrets";
+import {
+  getNexoraBrainController,
+  type BrainScreenTarget,
+} from "@/modules/brain/brain-controller";
+import {
+  captureWorkspaceCheckpoint,
+  listCheckpoints,
+  restoreWorkspaceCheckpoint,
+} from "@/modules/checkpoints/checkpoint-store";
 import { setVoiceInputActive } from "@/modules/notifications/voice-input-state";
+import {
+  buildTeamOrchestrationPrompt,
+  listTeams,
+  postTeamMessage,
+} from "@/modules/teams/team-store";
 import {
   GEMINI_LIVE_OUTPUT_SAMPLE_RATE,
   GEMINI_LIVE_WS_URL,
@@ -207,7 +221,7 @@ export function useGeminiLiveCall({
       const playback = getLiveAudioPlaybackModule();
       if (!playback) {
         throw new Error(
-          "Native live audio playback module is missing in this build. Install the latest v3.2.1 APK.",
+          "Native live audio playback module is missing in this build. Install the latest NEXORA AI APK.",
         );
       }
 
@@ -357,56 +371,259 @@ export function useGeminiLiveCall({
         }
 
         if (parsed.toolCalls.length > 0) {
-          const functionResponses: {
-            id: string;
-            name: string;
-            response: Record<string, unknown>;
-          }[] = [];
+          void (async () => {
+            const functionResponses: {
+              id: string;
+              name: string;
+              response: Record<string, unknown>;
+            }[] = [];
+            const brain = getNexoraBrainController();
 
-          for (const call of parsed.toolCalls) {
-            if (call.name === "dispatch_to_agent") {
-              const promptText =
-                typeof call.args.prompt === "string"
-                  ? call.args.prompt.trim()
-                  : "";
-              if (promptText && onDispatchTaskRef.current) {
-                appendEntry("system", `Dispatched task: ${promptText}`);
-                Promise.resolve(onDispatchTaskRef.current(promptText)).catch(
-                  (err: unknown) => {
+            for (const call of parsed.toolCalls) {
+              try {
+                if (call.name === "dispatch_to_agent") {
+                  const promptText =
+                    typeof call.args.prompt === "string"
+                      ? call.args.prompt.trim()
+                      : "";
+                  if (promptText && (onDispatchTaskRef.current || brain)) {
+                    appendEntry("system", `Dispatched task: ${promptText}`);
+                    const runner = onDispatchTaskRef.current
+                      ? onDispatchTaskRef.current(promptText)
+                      : brain!.dispatchPrompt(promptText);
+                    Promise.resolve(runner).catch((err: unknown) => {
+                      appendEntry(
+                        "system",
+                        `Task error: ${err instanceof Error ? err.message : String(err)}`,
+                      );
+                    });
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, status: "dispatched" },
+                    });
+                  } else {
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: {
+                        ok: false,
+                        error: "No active chat handler or empty prompt.",
+                      },
+                    });
+                  }
+                } else if (call.name === "brain_open_screen") {
+                  const screen = String(call.args.screen ?? "chat") as BrainScreenTarget;
+                  if (!brain) throw new Error("NEXORA Brain controller unavailable.");
+                  const res = brain.openScreen(screen);
+                  appendEntry("system", `Opened screen: ${res.screen}`);
+                  functionResponses.push({
+                    id: call.id,
+                    name: call.name,
+                    response: { ok: true, ...res },
+                  });
+                } else if (call.name === "brain_manage_chat") {
+                  if (!brain) throw new Error("NEXORA Brain controller unavailable.");
+                  const action = String(call.args.action ?? "list");
+                  if (action === "list") {
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, chats: brain.listChats().slice(0, 15) },
+                    });
+                  } else if (action === "create") {
+                    const created = await brain.createChat({
+                      title:
+                        typeof call.args.title === "string"
+                          ? call.args.title
+                          : undefined,
+                      prompt:
+                        typeof call.args.prompt === "string"
+                          ? call.args.prompt
+                          : undefined,
+                    });
+                    appendEntry("system", `Created chat: ${created.title}`);
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, ...created },
+                    });
+                  } else if (action === "switch") {
+                    const switched = await brain.switchChat(
+                      String(call.args.conversation_id ?? ""),
+                    );
+                    appendEntry("system", `Switched chat: ${switched.title}`);
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, ...switched },
+                    });
+                  } else if (action === "rename") {
+                    const renamed = await brain.renameChat(
+                      String(call.args.title ?? "Untitled"),
+                      typeof call.args.conversation_id === "string"
+                        ? call.args.conversation_id
+                        : undefined,
+                    );
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, ...renamed },
+                    });
+                  } else {
+                    throw new Error(`Unknown chat action: ${action}`);
+                  }
+                } else if (call.name === "brain_set_model") {
+                  if (!brain) throw new Error("NEXORA Brain controller unavailable.");
+                  const modelQuery =
+                    typeof call.args.model_query === "string"
+                      ? call.args.model_query
+                      : undefined;
+                  const effort =
+                    call.args.effort === "low" ||
+                    call.args.effort === "medium" ||
+                    call.args.effort === "high"
+                      ? call.args.effort
+                      : undefined;
+                  if (!modelQuery && !effort) {
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, ...brain.listModels() },
+                    });
+                  } else {
+                    const updated = await brain.setModelOrEffort({
+                      modelQuery,
+                      effort,
+                    });
                     appendEntry(
                       "system",
-                      `Task error: ${err instanceof Error ? err.message : String(err)}`,
+                      `Model: ${updated.modelLabel ?? "unchanged"} (${updated.effort})`,
                     );
-                  },
-                );
-                functionResponses.push({
-                  id: call.id,
-                  name: call.name,
-                  response: { ok: true, status: "dispatched" },
-                });
-              } else {
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, ...updated },
+                    });
+                  }
+                } else if (call.name === "brain_resolve_approval") {
+                  if (!brain) throw new Error("NEXORA Brain controller unavailable.");
+                  const decision =
+                    call.args.decision === "deny" ? "deny" : "approve";
+                  const res = await brain.resolvePendingApproval(decision);
+                  appendEntry(
+                    "system",
+                    `Approval ${decision}: ${res.resolved ? res.toolName ?? "done" : "none waiting"}`,
+                  );
+                  functionResponses.push({
+                    id: call.id,
+                    name: call.name,
+                    response: { ok: true, ...res },
+                  });
+                } else if (call.name === "brain_checkpoint") {
+                  const action = String(call.args.action ?? "list");
+                  if (action === "list") {
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, checkpoints: await listCheckpoints() },
+                    });
+                  } else if (action === "create") {
+                    const cp = await captureWorkspaceCheckpoint({
+                      label:
+                        typeof call.args.label === "string"
+                          ? call.args.label
+                          : "Voice checkpoint",
+                    });
+                    appendEntry("system", `Saved checkpoint: ${cp.label}`);
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, checkpoint: cp },
+                    });
+                  } else if (action === "restore") {
+                    const all = await listCheckpoints();
+                    const targetId =
+                      typeof call.args.checkpoint_id === "string" &&
+                      call.args.checkpoint_id.trim()
+                        ? call.args.checkpoint_id.trim()
+                        : all[0]?.id;
+                    if (!targetId) throw new Error("No checkpoints available.");
+                    const restored = await restoreWorkspaceCheckpoint(targetId);
+                    appendEntry(
+                      "system",
+                      `Restored checkpoint ${targetId} (${restored.restoredFiles.length} restored, ${restored.removedFiles.length} removed)`,
+                    );
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, ...restored },
+                    });
+                  } else {
+                    throw new Error(`Unknown checkpoint action: ${action}`);
+                  }
+                } else if (call.name === "brain_team_dispatch") {
+                  const teams = await listTeams();
+                  const goal =
+                    typeof call.args.goal === "string"
+                      ? call.args.goal.trim()
+                      : "";
+                  if (!goal) {
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, teams },
+                    });
+                  } else {
+                    if (!brain) throw new Error("NEXORA Brain controller unavailable.");
+                    const requestedId =
+                      typeof call.args.team_id === "string"
+                        ? call.args.team_id.trim()
+                        : "";
+                    const team =
+                      teams.find((t) => t.id === requestedId) ?? teams[0];
+                    if (!team) throw new Error("No Agent Team configured yet.");
+                    await postTeamMessage({
+                      teamId: team.id,
+                      fromMember: "Voice",
+                      toMember: "All",
+                      content: goal,
+                      status: "dispatched",
+                    });
+                    const brief = buildTeamOrchestrationPrompt(team, goal);
+                    appendEntry("system", `Dispatched team "${team.name}": ${goal}`);
+                    void brain.dispatchPrompt(brief);
+                    functionResponses.push({
+                      id: call.id,
+                      name: call.name,
+                      response: { ok: true, teamId: team.id, teamName: team.name },
+                    });
+                  }
+                }
+              } catch (err) {
                 functionResponses.push({
                   id: call.id,
                   name: call.name,
                   response: {
                     ok: false,
-                    error: "No active chat handler or empty prompt.",
+                    error: err instanceof Error ? err.message : String(err),
                   },
                 });
               }
             }
-          }
 
-          if (
-            functionResponses.length > 0 &&
-            ws.readyState === WebSocket.OPEN
-          ) {
-            ws.send(
-              JSON.stringify(
-                buildGeminiLiveToolResponseMessage(functionResponses),
-              ),
-            );
-          }
+            if (
+              sessionId === activeSessionIdRef.current &&
+              functionResponses.length > 0 &&
+              ws.readyState === WebSocket.OPEN
+            ) {
+              ws.send(
+                JSON.stringify(
+                  buildGeminiLiveToolResponseMessage(functionResponses),
+                ),
+              );
+            }
+          })();
         }
       };
 

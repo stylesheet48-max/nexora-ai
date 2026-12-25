@@ -96,8 +96,10 @@ describe("browser-mcp-tools", () => {
     await exec(tools.browser_find, { query: "Sign in" });
     await exec(tools.browser_form_input, { ref: "ref_1", value: "hello" });
     await exec(tools.browser_eval_js, { code: "document.title" });
+    await exec(tools.browser_get_network_logs, { limit: 20 });
+    await exec(tools.browser_toggle_devtools, { show: true });
     await exec(tools.browser_lock, { locked: false });
 
-    expect(mocks.requestBrowserCommand).toHaveBeenCalledTimes(8);
+    expect(mocks.requestBrowserCommand).toHaveBeenCalledTimes(10);
   });
 });

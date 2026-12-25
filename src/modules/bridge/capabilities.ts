@@ -13,6 +13,7 @@ export type PhoneBridgeGrant = {
   workspace: boolean;
   skills: boolean;
   browser?: boolean;
+  brain?: boolean;
 };
 
 /** Explicit allowlist. Never export every app tool or accept capabilities from a client. */
@@ -170,12 +171,60 @@ export async function createPhoneBridgeCapabilities(input: {
       ["browser_form_input", mcpBrowserTools.browser_form_input, false],
       ["browser_eval_js", mcpBrowserTools.browser_eval_js, false],
       ["browser_get_console_logs", mcpBrowserTools.browser_get_console_logs, true],
+      ["browser_get_network_logs", mcpBrowserTools.browser_get_network_logs, true],
+      ["browser_toggle_devtools", mcpBrowserTools.browser_toggle_devtools, false],
       ["browser_set_view_mode", mcpBrowserTools.browser_set_view_mode, false],
       ["browser_lock", mcpBrowserTools.browser_lock, false],
     ];
     tools.push(adaptAiBridgeTool("browser", browserTool, false));
     for (const [name, browserMcpTool, readOnly] of browserEntries) {
       tools.push(adaptAiBridgeTool(name, browserMcpTool, readOnly));
+    }
+  }
+  if (grant.brain ?? grant.workspace) {
+    const [
+      { createNexoraBrainMcpTools },
+      { createMiniAppTools },
+      { createNotesMcpTools },
+    ] = await Promise.all([
+      import("@/modules/tools/built-in/nexora-brain-mcp"),
+      import("@/modules/tools/built-in/miniapp-tools"),
+      import("@/modules/tools/built-in/notes-mcp-tools"),
+    ]);
+    const brainTools = createNexoraBrainMcpTools({ onRecord });
+    const miniAppTools = createMiniAppTools({ onRecord });
+    const notesTools = createNotesMcpTools({ onRecord });
+    const brainEntries: [
+      string,
+      | (typeof brainTools)[keyof typeof brainTools]
+      | (typeof miniAppTools)[keyof typeof miniAppTools]
+      | (typeof notesTools)[keyof typeof notesTools],
+      boolean,
+    ][] = [
+      ["brain_list_chats", brainTools.brain_list_chats, true],
+      ["brain_create_chat", brainTools.brain_create_chat, false],
+      ["brain_switch_chat", brainTools.brain_switch_chat, false],
+      ["brain_rename_chat", brainTools.brain_rename_chat, false],
+      ["brain_set_model", brainTools.brain_set_model, false],
+      ["brain_open_screen", brainTools.brain_open_screen, false],
+      ["brain_resolve_approval", brainTools.brain_resolve_approval, false],
+      ["brain_checkpoint_create", brainTools.brain_checkpoint_create, false],
+      ["brain_checkpoint_list", brainTools.brain_checkpoint_list, true],
+      ["brain_checkpoint_restore", brainTools.brain_checkpoint_restore, false],
+      ["brain_team_list", brainTools.brain_team_list, true],
+      ["brain_team_dispatch", brainTools.brain_team_dispatch, false],
+      ["brain_global_context", brainTools.brain_global_context, false],
+      ["miniapp_list", miniAppTools.miniapp_list, true],
+      ["miniapp_create", miniAppTools.miniapp_create, false],
+      ["miniapp_delete", miniAppTools.miniapp_delete, false],
+      ["notes_list", notesTools.notes_list, true],
+      ["notes_create", notesTools.notes_create, false],
+      ["notes_update", notesTools.notes_update, false],
+      ["notes_todo_set_item", notesTools.notes_todo_set_item, false],
+      ["notes_delete", notesTools.notes_delete, false],
+    ];
+    for (const [name, brainTool, readOnly] of brainEntries) {
+      tools.push(adaptAiBridgeTool(name, brainTool, readOnly));
     }
   }
   // Publish committed phone files before the harness receives their workspace
