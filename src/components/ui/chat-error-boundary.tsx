@@ -59,6 +59,14 @@ export class ChatErrorBoundary extends Component<
           <Text className="px-sp-2 text-center font-sans text-sm text-muted-foreground dark:text-muted-foreground-dark">
             {fallbackDescription}
           </Text>
+          {this.state.error.message ? (
+            <Text
+              selectable
+              className="max-w-sm rounded-xl border border-border bg-card px-3 py-2 text-center font-mono text-xs text-destructive dark:border-border-dark dark:bg-card-dark dark:text-destructive-dark"
+            >
+              {this.state.error.message}
+            </Text>
+          ) : null}
           <Button onPress={this.handleReset} size="sm" variant="secondary">
             Try again
           </Button>

@@ -25,7 +25,12 @@ export function ChatWallpaperBackdrop() {
       pointerEvents="none"
       style={[StyleSheet.absoluteFillObject, { opacity: prefs.wallpaperOpacity }]}
     >
-      <Svg height="100%" width="100%" preserveAspectRatio="none">
+      <Svg
+        height="100%"
+        preserveAspectRatio="none"
+        viewBox="0 0 100 100"
+        width="100%"
+      >
         <Defs>
           <LinearGradient id="wp-grad" x1="0" y1="0" x2="1" y2="1">
             <Stop offset="0%" stopColor={preset.colors[0]} stopOpacity="0.45" />
@@ -36,8 +41,8 @@ export function ChatWallpaperBackdrop() {
             <Stop offset="100%" stopColor={preset.colors[0]} stopOpacity="0" />
           </RadialGradient>
         </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill="url(#wp-grad)" />
-        <Rect x="0" y="0" width="100%" height="100%" fill="url(#wp-orb)" />
+        <Rect x="0" y="0" width="100" height="100" fill="url(#wp-grad)" />
+        <Rect x="0" y="0" width="100" height="100" fill="url(#wp-orb)" />
       </Svg>
     </View>
   );

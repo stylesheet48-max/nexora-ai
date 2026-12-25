@@ -626,6 +626,131 @@ export default function Screen() {
     [activeModels],
   );
 
+  useEffect(() => {
+    return registerNexoraBrainController({
+      listChats: () =>
+        conversations.map((c) => ({
+          id: c.id,
+          title: c.title,
+          pinned: Boolean(c.pinnedAt),
+          active: c.id === currentConversation?.id,
+          modelId: c.modelId ?? null,
+        })),
+      createChat: async (opts) => {
+        await createConversation();
+        if (opts?.prompt?.trim()) {
+          await sendMessage({
+            content: opts.prompt.trim(),
+            fileContextSource: "workspace",
+            selectedFileIds: [],
+          });
+        }
+        return {
+          id: currentConversation?.id ?? "new",
+          title: opts?.title?.trim() || "New chat",
+        };
+      },
+      switchChat: async (conversationId) => {
+        await selectConversation(conversationId);
+        const found = conversations.find((c) => c.id === conversationId);
+        return { id: conversationId, title: found?.title ?? conversationId };
+      },
+      renameChat: async (title, conversationId) => {
+        const targetId = conversationId?.trim() || currentConversation?.id;
+        if (!targetId) throw new Error("No active conversation.");
+        await renameConversation(targetId, title);
+        return { id: targetId, title };
+      },
+      listModels: () => ({
+        currentEffort: reasoningEffort,
+        models: activeModels.map((m) => ({
+          providerId: m.providerId,
+          providerLabel: m.providerLabel,
+          modelId: m.modelId,
+          label: m.label,
+          active:
+            currentModel?.providerId === m.providerId &&
+            currentModel?.modelId === m.modelId,
+        })),
+      }),
+      setModelOrEffort: async ({ modelQuery, effort }) => {
+        let modelLabel: string | null = currentModel?.label ?? null;
+        if (modelQuery?.trim()) {
+          const q = modelQuery.trim().toLowerCase();
+          const match = activeModels.find(
+            (m) =>
+              m.modelId.toLowerCase() === q ||
+              m.label.toLowerCase() === q ||
+              m.label.toLowerCase().includes(q) ||
+              m.modelId.toLowerCase().includes(q),
+          );
+          if (!match) {
+            throw new Error(`No active model matched "${modelQuery}".`);
+          }
+          await selectModel(match.ref);
+          modelLabel = match.label;
+        }
+        let nextEffort = reasoningEffort;
+        if (effort) {
+          await setReasoningEffort(effort);
+          nextEffort = effort;
+        }
+        return { modelLabel, effort: nextEffort };
+      },
+      openScreen: (screen: BrainScreenTarget) => {
+        const routeMap: Record<BrainScreenTarget, string> = {
+          chat: "/",
+          browser: "/browser",
+          terminal: "/terminal",
+          library: "/library",
+          settings: "/settings",
+          "local-runtime": "/settings/local-runtime",
+        };
+        router.push(routeMap[screen] as never);
+        return { screen };
+      },
+      resolvePendingApproval: async (decision) => {
+        if (!pendingToolApproval) {
+          return { resolved: false };
+        }
+        const toolName = pendingToolApproval.toolName;
+        if (decision === "approve") {
+          await approvePendingToolApproval();
+        } else {
+          await denyPendingToolApproval();
+        }
+        return { resolved: true, toolName };
+      },
+      dispatchPrompt: async (promptText) => {
+        await sendMessage({
+          content: promptText,
+          fileContextSource: "workspace",
+          selectedFileIds: [],
+        });
+      },
+      getMemoryMarkdown: () => memory?.content ?? null,
+    });
+  }, [
+    activeModels,
+    approvePendingToolApproval,
+    conversations,
+    createConversation,
+    currentConversation?.id,
+    currentModel?.label,
+    currentModel?.modelId,
+    currentModel?.providerId,
+    denyPendingToolApproval,
+    memory?.content,
+    pendingToolApproval,
+    reasoningEffort,
+    renameConversation,
+    router,
+    selectConversation,
+    selectModel,
+    sendMessage,
+    setReasoningEffort,
+  ]);
+
   return (
     <ChatErrorBoundary>
       <Animated.View style={[{ flex: 1 }, chatKeyboardStyle]}>
@@ -1099,6 +1224,21 @@ export default function Screen() {
               </DrawerFooter>
             </DrawerContent>
           </Drawer>
+
+          <BrainHubModal
+            conversationId={currentConversation?.id ?? null}
+            memoryMarkdown={memory?.content ?? null}
+            onClose={() => setBrainHubOpen(false)}
+            onDispatchPrompt={async (teamPrompt) => {
+              await sendMessage({
+                content: teamPrompt,
+                fileContextSource: "workspace",
+                selectedFileIds: [],
+              });
+            }}
+            onRefreshWorkspace={refreshWorkspaceFiles}
+            visible={brainHubOpen}
+          />
         </Container>
       </Animated.View>
     </ChatErrorBoundary>
@@ -1717,131 +1857,6 @@ const ChatInput = memo(function ChatInput({
     },
   });
 
-  useEffect(() => {
-    return registerNexoraBrainController({
-      listChats: () =>
-        conversations.map((c) => ({
-          id: c.id,
-          title: c.title,
-          pinned: Boolean(c.pinnedAt),
-          active: c.id === currentConversation?.id,
-          modelId: c.modelId ?? null,
-        })),
-      createChat: async (opts) => {
-        const created = await createConversation();
-        if (opts?.title?.trim()) {
-          await renameConversation(created.id, opts.title.trim());
-        }
-        if (opts?.prompt?.trim()) {
-          await onSend({
-            content: opts.prompt.trim(),
-            fileContextSource: "workspace",
-            selectedFileIds: [],
-          });
-        }
-        return { id: created.id, title: opts?.title?.trim() || created.title };
-      },
-      switchChat: async (conversationId) => {
-        await selectConversation(conversationId);
-        const found = conversations.find((c) => c.id === conversationId);
-        return { id: conversationId, title: found?.title ?? conversationId };
-      },
-      renameChat: async (title, conversationId) => {
-        const targetId = conversationId?.trim() || currentConversation?.id;
-        if (!targetId) throw new Error("No active conversation.");
-        await renameConversation(targetId, title);
-        return { id: targetId, title };
-      },
-      listModels: () => ({
-        currentEffort: reasoningEffort,
-        models: activeModels.map((m) => ({
-          providerId: m.providerId,
-          providerLabel: m.providerLabel,
-          modelId: m.modelId,
-          label: m.label,
-          active:
-            currentModel?.providerId === m.providerId &&
-            currentModel?.modelId === m.modelId,
-        })),
-      }),
-      setModelOrEffort: async ({ modelQuery, effort }) => {
-        let modelLabel: string | null = currentModel?.label ?? null;
-        if (modelQuery?.trim()) {
-          const q = modelQuery.trim().toLowerCase();
-          const match = activeModels.find(
-            (m) =>
-              m.modelId.toLowerCase() === q ||
-              m.label.toLowerCase() === q ||
-              m.label.toLowerCase().includes(q) ||
-              m.modelId.toLowerCase().includes(q),
-          );
-          if (!match) {
-            throw new Error(`No active model matched "${modelQuery}".`);
-          }
-          await selectModel(match);
-          modelLabel = match.label;
-        }
-        let nextEffort = reasoningEffort;
-        if (effort) {
-          await setReasoningEffort(effort);
-          nextEffort = effort;
-        }
-        return { modelLabel, effort: nextEffort };
-      },
-      openScreen: (screen: BrainScreenTarget) => {
-        const routeMap: Record<BrainScreenTarget, string> = {
-          chat: "/",
-          browser: "/browser",
-          terminal: "/terminal",
-          library: "/library",
-          settings: "/settings",
-          "local-runtime": "/settings/local-runtime",
-        };
-        router.push(routeMap[screen] as never);
-        return { screen };
-      },
-      resolvePendingApproval: async (decision) => {
-        if (!pendingToolApproval) {
-          return { resolved: false };
-        }
-        const toolName = pendingToolApproval.toolName;
-        if (decision === "approve") {
-          await approvePendingToolApproval();
-        } else {
-          await denyPendingToolApproval();
-        }
-        return { resolved: true, toolName };
-      },
-      dispatchPrompt: async (promptText) => {
-        await onSend({
-          content: promptText,
-          fileContextSource: "workspace",
-          selectedFileIds: [],
-        });
-      },
-      getMemoryMarkdown: () => memory?.content ?? null,
-    });
-  }, [
-    activeModels,
-    approvePendingToolApproval,
-    conversations,
-    createConversation,
-    currentConversation?.id,
-    currentModel?.label,
-    currentModel?.modelId,
-    currentModel?.providerId,
-    denyPendingToolApproval,
-    memory?.content,
-    onSend,
-    pendingToolApproval,
-    reasoningEffort,
-    renameConversation,
-    router,
-    selectConversation,
-    selectModel,
-    setReasoningEffort,
-  ]);
-
   const modelGroups = useMemo(() => {
     const groups = new Map<string, typeof activeModels>();
 
@@ -2166,7 +2181,7 @@ const ChatInput = memo(function ChatInput({
 
       await captureWorkspaceCheckpoint({
         label: cleanPrompt.slice(0, 48) || "Turn snapshot",
-        conversationId: currentConversation?.id ?? null,
+        conversationId: currentConversationId,
       }).catch(() => {});
 
       await onSend({
@@ -3685,21 +3700,6 @@ const ChatInput = memo(function ChatInput({
         speakerOn={liveVoiceCall.speakerOn}
         status={liveVoiceCall.status}
         visible={liveVoiceCall.visible}
-      />
-
-      <BrainHubModal
-        conversationId={currentConversation?.id ?? null}
-        memoryMarkdown={memory?.content ?? null}
-        onClose={() => setBrainHubOpen(false)}
-        onDispatchPrompt={async (teamPrompt) => {
-          await onSend({
-            content: teamPrompt,
-            fileContextSource: "workspace",
-            selectedFileIds: [],
-          });
-        }}
-        onRefreshWorkspace={refreshWorkspaceFiles}
-        visible={brainHubOpen}
       />
     </View>
   );
