@@ -36,6 +36,51 @@ vi.mock("@/modules/tools/built-in/browser-mcp-tools", async () => {
   };
 });
 
+vi.mock("@/modules/tools/built-in/nexora-brain-mcp", async () => {
+  const { tool } = await import("ai");
+  const { z } = await import("zod");
+  const make = (name: string) =>
+    tool({
+      description: `Test ${name}`,
+      inputSchema: z.object({}),
+      execute: async () => ({ name }),
+    });
+  return {
+    createNexoraBrainMcpTools: () =>
+      new Proxy({}, { get: (_target, key) => make(String(key)) }),
+  };
+});
+
+vi.mock("@/modules/tools/built-in/miniapp-tools", async () => {
+  const { tool } = await import("ai");
+  const { z } = await import("zod");
+  const make = (name: string) =>
+    tool({
+      description: `Test ${name}`,
+      inputSchema: z.object({}),
+      execute: async () => ({ name }),
+    });
+  return {
+    createMiniAppTools: () =>
+      new Proxy({}, { get: (_target, key) => make(String(key)) }),
+  };
+});
+
+vi.mock("@/modules/tools/built-in/notes-mcp-tools", async () => {
+  const { tool } = await import("ai");
+  const { z } = await import("zod");
+  const make = (name: string) =>
+    tool({
+      description: `Test ${name}`,
+      inputSchema: z.object({}),
+      execute: async () => ({ name }),
+    });
+  return {
+    createNotesMcpTools: () =>
+      new Proxy({}, { get: (_target, key) => make(String(key)) }),
+  };
+});
+
 vi.mock("@/modules/tools/workspace-tools", async () => {
   const { tool } = await import("ai");
   const { z } = await import("zod");
