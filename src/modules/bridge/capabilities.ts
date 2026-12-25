@@ -147,14 +147,36 @@ export async function createPhoneBridgeCapabilities(input: {
     );
   }
   if (grant.browser) {
-    const { createBrowserTool } =
-      await import("@/modules/tools/built-in/browser");
-    const browserTool = createBrowserTool({
+    const [{ createBrowserTool }, { createBrowserMcpTools }] = await Promise.all([
+      import("@/modules/tools/built-in/browser"),
+      import("@/modules/tools/built-in/browser-mcp-tools"),
+    ]);
+    const browserParams = {
       repository: repositories.workspaceRepository,
       onRecord,
       supportsImageInput: true,
-    });
+    };
+    const browserTool = createBrowserTool(browserParams);
+    const mcpBrowserTools = createBrowserMcpTools(browserParams);
+    const browserEntries: [string, (typeof mcpBrowserTools)[keyof typeof mcpBrowserTools], boolean][] = [
+      ["browser_open_url", mcpBrowserTools.browser_open_url, false],
+      ["browser_list_tabs", mcpBrowserTools.browser_list_tabs, true],
+      ["browser_switch_tab", mcpBrowserTools.browser_switch_tab, false],
+      ["browser_close_tab", mcpBrowserTools.browser_close_tab, false],
+      ["browser_read_page", mcpBrowserTools.browser_read_page, true],
+      ["browser_find", mcpBrowserTools.browser_find, true],
+      ["browser_get_page_text", mcpBrowserTools.browser_get_page_text, true],
+      ["browser_computer", mcpBrowserTools.browser_computer, false],
+      ["browser_form_input", mcpBrowserTools.browser_form_input, false],
+      ["browser_eval_js", mcpBrowserTools.browser_eval_js, false],
+      ["browser_get_console_logs", mcpBrowserTools.browser_get_console_logs, true],
+      ["browser_set_view_mode", mcpBrowserTools.browser_set_view_mode, false],
+      ["browser_lock", mcpBrowserTools.browser_lock, false],
+    ];
     tools.push(adaptAiBridgeTool("browser", browserTool, false));
+    for (const [name, browserMcpTool, readOnly] of browserEntries) {
+      tools.push(adaptAiBridgeTool(name, browserMcpTool, readOnly));
+    }
   }
   // Publish committed phone files before the harness receives their workspace
   // links. A fire-and-forget record callback could leave the first embed

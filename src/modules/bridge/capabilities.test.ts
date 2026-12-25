@@ -3,7 +3,38 @@ import { describe, expect, it, vi } from "vitest";
 const factoryParams = vi.hoisted(() => ({
   workspace: null as { supportsImageInput?: boolean } | null,
   folder: null as { supportsImageInput?: boolean } | null,
+  browser: null as { supportsImageInput?: boolean } | null,
 }));
+
+vi.mock("@/modules/tools/built-in/browser", async () => {
+  const { tool } = await import("ai");
+  const { z } = await import("zod");
+  return {
+    createBrowserTool: (params: { supportsImageInput?: boolean }) => {
+      factoryParams.browser = params;
+      return tool({
+        description: "Test browser",
+        inputSchema: z.object({}),
+        execute: async () => ({ ok: true }),
+      });
+    },
+  };
+});
+
+vi.mock("@/modules/tools/built-in/browser-mcp-tools", async () => {
+  const { tool } = await import("ai");
+  const { z } = await import("zod");
+  const make = (name: string) =>
+    tool({
+      description: `Test ${name}`,
+      inputSchema: z.object({}),
+      execute: async () => ({ name }),
+    });
+  return {
+    createBrowserMcpTools: () =>
+      new Proxy({}, { get: (_target, key) => make(String(key)) }),
+  };
+});
 
 vi.mock("@/modules/tools/workspace-tools", async () => {
   const { tool } = await import("ai");
@@ -113,5 +144,23 @@ describe("phone bridge workspace tools", () => {
     const names = tools.map((tool) => tool.name);
 
     expect(names).toContain("browser");
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "browser_open_url",
+        "browser_list_tabs",
+        "browser_switch_tab",
+        "browser_close_tab",
+        "browser_read_page",
+        "browser_find",
+        "browser_get_page_text",
+        "browser_computer",
+        "browser_form_input",
+        "browser_eval_js",
+        "browser_get_console_logs",
+        "browser_set_view_mode",
+        "browser_lock",
+      ]),
+    );
+    expect(factoryParams.browser?.supportsImageInput).toBe(true);
   });
 });

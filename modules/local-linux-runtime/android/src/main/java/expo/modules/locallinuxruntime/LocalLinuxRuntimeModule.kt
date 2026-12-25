@@ -8,14 +8,25 @@ import android.system.Os
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
+import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
+
+private const val IO_BUFFER_BYTES = 256 * 1024
+private const val PARALLEL_DOWNLOAD_THREADS = 4
+private const val PARALLEL_DOWNLOAD_MIN_BYTES = 4L * 1024L * 1024L
 
 /**
  * On-device PRoot / Linux rootfs bootstrap and Termux integration module.
@@ -25,10 +36,16 @@ import java.util.zip.GZIPInputStream
  * dispatching commands to Termux via `RUN_COMMAND`, and probing local harness ports.
  */
 class LocalLinuxRuntimeModule : Module() {
+  private val backgroundProcesses = ConcurrentHashMap<String, Process>()
+
   override fun definition() = ModuleDefinition {
     Name("LocalLinuxRuntime")
 
     Events("onRuntimeOutput", "onRuntimeProgress")
+
+    OnDestroy {
+      stopAllBackgroundProcesses()
+    }
 
     AsyncFunction("getEnvironmentInfo") {
       val context = appContext.reactContext
@@ -41,12 +58,18 @@ class LocalLinuxRuntimeModule : Module() {
         ?.sorted()
         ?: emptyList()
 
+      val running = backgroundProcesses.entries
+        .filter { it.value.isAlive }
+        .map { it.key }
+        .sorted()
+
       mapOf(
         "abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"),
         "hasProotBinary" to (prootFile != null),
         "prootPath" to prootFile?.absolutePath,
         "hasTermuxApp" to isPackageInstalled(context.packageManager, "com.termux"),
         "installedDistros" to installed,
+        "runningServices" to running,
         "rootfsBaseDir" to baseDir.absolutePath,
       )
     }
@@ -87,55 +110,7 @@ class LocalLinuxRuntimeModule : Module() {
 
     AsyncFunction("execCommand") { distroId: String, command: String ->
       val safeId = sanitizeDistroId(distroId)
-      val rootfs = File(rootfsBaseDir(), safeId)
-      if (!rootfs.exists() || !File(rootfs, "etc").exists()) {
-        throw IllegalStateException("Rootfs '$safeId' is not installed yet.")
-      }
-
-      val prootFile = resolveProotBinary()
-        ?: throw IllegalStateException(
-          "Bundled PRoot binary (libproot.so) is not present in this APK. Use Termux mode below or bundle libproot.so in jniLibs."
-        )
-
-      val context = appContext.reactContext
-        ?: throw IllegalStateException("React context unavailable.")
-      val tmpDir = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
-      val workspaceDir = File(context.filesDir, "workspace").apply { mkdirs() }
-
-      val shellPath = when {
-        File(rootfs, "bin/bash").exists() -> "/bin/bash"
-        File(rootfs, "usr/bin/bash").exists() -> "/usr/bin/bash"
-        else -> "/bin/sh"
-      }
-
-      val processBuilder = ProcessBuilder(
-        prootFile.absolutePath,
-        "--link2symlink",
-        "-0",
-        "-r",
-        rootfs.absolutePath,
-        "-b",
-        "/dev",
-        "-b",
-        "/proc",
-        "-b",
-        "/sys",
-        "-b",
-        "${workspaceDir.absolutePath}:/workspace",
-        "-w",
-        "/root",
-        shellPath,
-        "-lc",
-        command,
-      )
-      processBuilder.redirectErrorStream(true)
-      val env = processBuilder.environment()
-      env["PROOT_TMP_DIR"] = tmpDir.absolutePath
-      env["HOME"] = "/root"
-      env["TERM"] = "xterm-256color"
-      env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-      env["LANG"] = "C.UTF-8"
-
+      val processBuilder = buildProotProcessBuilder(safeId, command)
       val process = processBuilder.start()
       val outputBuffer = StringBuilder()
       process.inputStream.bufferedReader().use { reader ->
@@ -151,6 +126,53 @@ class LocalLinuxRuntimeModule : Module() {
         "exitCode" to exitCode,
         "output" to outputBuffer.toString(),
       )
+    }
+
+    AsyncFunction("startBackgroundProcess") { distroId: String, serviceId: String, command: String ->
+      val safeDistro = sanitizeDistroId(distroId)
+      val safeService = sanitizeDistroId(serviceId)
+      stopBackgroundProcessInternal(safeService)
+
+      val process = buildProotProcessBuilder(safeDistro, command).start()
+      backgroundProcesses[safeService] = process
+      Thread({
+        try {
+          process.inputStream.bufferedReader().use { reader ->
+            var line = reader.readLine()
+            while (line != null) {
+              sendEvent(
+                "onRuntimeOutput",
+                mapOf("distroId" to safeDistro, "serviceId" to safeService, "line" to "[$safeService] $line"),
+              )
+              line = reader.readLine()
+            }
+          }
+          val exitCode = process.waitFor()
+          sendEvent(
+            "onRuntimeOutput",
+            mapOf("distroId" to safeDistro, "serviceId" to safeService, "line" to "[$safeService] exited ($exitCode)"),
+          )
+        } catch (_: Exception) {
+          // Process terminated.
+        } finally {
+          backgroundProcesses.remove(safeService, process)
+        }
+      }, "LocalLinuxService-$safeService").apply {
+        isDaemon = true
+        start()
+      }
+      true
+    }
+
+    AsyncFunction("stopBackgroundProcess") { serviceId: String ->
+      stopBackgroundProcessInternal(sanitizeDistroId(serviceId))
+    }
+
+    AsyncFunction("listRunningProcesses") {
+      backgroundProcesses.entries
+        .filter { it.value.isAlive }
+        .map { it.key }
+        .sorted()
     }
 
     AsyncFunction("runInTermux") { command: String, workdir: String?, background: Boolean? ->
@@ -201,6 +223,85 @@ class LocalLinuxRuntimeModule : Module() {
     val nativeDir = context.applicationInfo?.nativeLibraryDir ?: return null
     val candidate = File(nativeDir, "libproot.so")
     return if (candidate.exists() && candidate.canExecute()) candidate else null
+  }
+
+  private fun buildProotProcessBuilder(safeId: String, command: String): ProcessBuilder {
+    val rootfs = File(rootfsBaseDir(), safeId)
+    if (!rootfs.exists() || !File(rootfs, "etc").exists()) {
+      throw IllegalStateException("Rootfs '$safeId' is not installed yet.")
+    }
+
+    val prootFile = resolveProotBinary()
+      ?: throw IllegalStateException(
+        "Bundled PRoot binary (libproot.so) is not present in this APK. Use Termux mode below."
+      )
+
+    val context = appContext.reactContext
+      ?: throw IllegalStateException("React context unavailable.")
+    val nativeDir = context.applicationInfo?.nativeLibraryDir ?: prootFile.parent
+    val tmpDir = File(context.cacheDir, "proot-tmp").apply { mkdirs() }
+    val workspaceDir = File(context.filesDir, "workspace").apply { mkdirs() }
+
+    val shellPath = when {
+      File(rootfs, "bin/bash").exists() -> "/bin/bash"
+      File(rootfs, "usr/bin/bash").exists() -> "/usr/bin/bash"
+      else -> "/bin/sh"
+    }
+
+    val processBuilder = ProcessBuilder(
+      prootFile.absolutePath,
+      "--link2symlink",
+      "-0",
+      "-r",
+      rootfs.absolutePath,
+      "-b",
+      "/dev",
+      "-b",
+      "/proc",
+      "-b",
+      "/sys",
+      "-b",
+      "${workspaceDir.absolutePath}:/workspace",
+      "-w",
+      "/root",
+      shellPath,
+      "-lc",
+      command,
+    )
+    processBuilder.redirectErrorStream(true)
+    val env = processBuilder.environment()
+    env["PROOT_TMP_DIR"] = tmpDir.absolutePath
+    env["LD_LIBRARY_PATH"] = nativeDir
+    val loader = File(nativeDir, "libproot-loader.so")
+    if (loader.exists()) {
+      env["PROOT_LOADER"] = loader.absolutePath
+    }
+    val loader32 = File(nativeDir, "libproot-loader32.so")
+    if (loader32.exists()) {
+      env["PROOT_LOADER_32"] = loader32.absolutePath
+    }
+    env["HOME"] = "/root"
+    env["TERM"] = "xterm-256color"
+    env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    env["LANG"] = "C.UTF-8"
+    return processBuilder
+  }
+
+  private fun stopBackgroundProcessInternal(serviceId: String): Boolean {
+    val existing = backgroundProcesses.remove(serviceId) ?: return false
+    if (existing.isAlive) {
+      existing.destroy()
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        existing.destroyForcibly()
+      }
+    }
+    return true
+  }
+
+  private fun stopAllBackgroundProcesses() {
+    for (key in backgroundProcesses.keys.toList()) {
+      stopBackgroundProcessInternal(key)
+    }
   }
 
   private fun isPackageInstalled(pm: PackageManager, packageName: String): Boolean {
@@ -263,9 +364,17 @@ class LocalLinuxRuntimeModule : Module() {
         throw IllegalStateException("Download failed with HTTP $code.")
       }
       val total = conn.contentLengthLong
-      conn.inputStream.use { input ->
-        FileOutputStream(dest).use { out ->
-          val buffer = ByteArray(32 * 1024)
+      val finalUrl = conn.url.toString()
+      val acceptsRanges = conn.getHeaderField("Accept-Ranges")
+        ?.contains("bytes", ignoreCase = true) == true
+      if (acceptsRanges && total >= PARALLEL_DOWNLOAD_MIN_BYTES) {
+        conn.disconnect()
+        downloadParallelRanges(finalUrl, dest, total, onProgress)
+        return
+      }
+      BufferedInputStream(conn.inputStream, IO_BUFFER_BYTES).use { input ->
+        BufferedOutputStream(FileOutputStream(dest), IO_BUFFER_BYTES).use { out ->
+          val buffer = ByteArray(IO_BUFFER_BYTES)
           var downloaded = 0L
           var lastReported = -1.0
           while (true) {
@@ -281,6 +390,7 @@ class LocalLinuxRuntimeModule : Module() {
               }
             }
           }
+          out.flush()
         }
       }
       conn.disconnect()
@@ -289,9 +399,94 @@ class LocalLinuxRuntimeModule : Module() {
     throw IllegalStateException("Too many redirects while downloading rootfs.")
   }
 
+  private fun downloadParallelRanges(
+    urlString: String,
+    dest: File,
+    totalBytes: Long,
+    onProgress: (Double) -> Unit,
+  ) {
+    RandomAccessFile(dest, "rw").use { raf ->
+      raf.setLength(totalBytes)
+    }
+    val downloaded = AtomicLong(0L)
+    val lastReported = AtomicLong(-1L)
+    val chunkSize = (totalBytes + PARALLEL_DOWNLOAD_THREADS - 1L) / PARALLEL_DOWNLOAD_THREADS
+    val pool = Executors.newFixedThreadPool(PARALLEL_DOWNLOAD_THREADS)
+    val futures = mutableListOf<Future<*>>()
+    try {
+      for (index in 0 until PARALLEL_DOWNLOAD_THREADS) {
+        val start = index * chunkSize
+        if (start >= totalBytes) break
+        val end = minOf(totalBytes - 1L, (index + 1L) * chunkSize - 1L)
+        futures += pool.submit {
+          var currentUrl = urlString
+          var conn: HttpURLConnection? = null
+          var redirects = 0
+          while (redirects < 5) {
+            val candidate = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+              instanceFollowRedirects = false
+              connectTimeout = 20_000
+              readTimeout = 60_000
+              setRequestProperty("User-Agent", "NEXORA-AI/3.2.1")
+              setRequestProperty("Accept-Encoding", "identity")
+              setRequestProperty("Range", "bytes=$start-$end")
+            }
+            val code = candidate.responseCode
+            if (code in 300..399) {
+              val next = candidate.getHeaderField("Location")
+              candidate.disconnect()
+              if (next.isNullOrBlank()) throw IllegalStateException("Redirect missing Location header.")
+              currentUrl = URL(URL(currentUrl), next).toString()
+              redirects += 1
+              continue
+            }
+            conn = candidate
+            break
+          }
+          val activeConn = conn ?: throw IllegalStateException("Too many redirects while downloading chunk.")
+          try {
+            if (activeConn.responseCode != HttpURLConnection.HTTP_PARTIAL) {
+              throw IllegalStateException("Range download failed with HTTP ${activeConn.responseCode}.")
+            }
+            BufferedInputStream(activeConn.inputStream, IO_BUFFER_BYTES).use { input ->
+              RandomAccessFile(dest, "rw").use { raf ->
+                raf.seek(start)
+                val buffer = ByteArray(IO_BUFFER_BYTES)
+                var remaining = end - start + 1L
+                while (remaining > 0L) {
+                  val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                  val read = input.read(buffer, 0, toRead)
+                  if (read < 0) break
+                  raf.write(buffer, 0, read)
+                  remaining -= read
+                  val totalSoFar = downloaded.addAndGet(read.toLong())
+                  val pct = ((totalSoFar * 89L) / totalBytes).coerceIn(0L, 89L)
+                  val prev = lastReported.get()
+                  if (pct - prev >= 2L && lastReported.compareAndSet(prev, pct)) {
+                    onProgress(pct.toDouble() / 100.0)
+                  }
+                }
+                if (remaining != 0L) {
+                  throw IllegalStateException("Chunk ended early with $remaining bytes left.")
+                }
+              }
+            }
+          } finally {
+            activeConn.disconnect()
+          }
+        }
+      }
+      for (future in futures) {
+        future.get()
+      }
+    } finally {
+      pool.shutdownNow()
+    }
+  }
+
   private fun extractTarGz(archive: File, destDir: File) {
     val destCanonical = destDir.canonicalPath
-    GZIPInputStream(BufferedInputStream(archive.inputStream())).use { gz ->
+    GZIPInputStream(BufferedInputStream(archive.inputStream(), IO_BUFFER_BYTES), IO_BUFFER_BYTES).use { gz ->
       val header = ByteArray(512)
       while (true) {
         if (!readFully(gz, header)) break
@@ -325,8 +520,9 @@ class LocalLinuxRuntimeModule : Module() {
             }
             '0', '\u0000' -> {
               target.parentFile?.mkdirs()
-              FileOutputStream(target).use { out ->
+              BufferedOutputStream(FileOutputStream(target), IO_BUFFER_BYTES).use { out ->
                 copyExact(gz, out, size)
+                out.flush()
               }
               if ((mode and 0b001001001) != 0) {
                 target.setExecutable(true, false)
@@ -365,8 +561,8 @@ class LocalLinuxRuntimeModule : Module() {
     return true
   }
 
-  private fun copyExact(input: InputStream, out: FileOutputStream, size: Long) {
-    val buf = ByteArray(16 * 1024)
+  private fun copyExact(input: InputStream, out: OutputStream, size: Long) {
+    val buf = ByteArray(IO_BUFFER_BYTES)
     var remaining = size
     while (remaining > 0) {
       val toRead = minOf(buf.size.toLong(), remaining).toInt()
@@ -378,7 +574,7 @@ class LocalLinuxRuntimeModule : Module() {
   }
 
   private fun skipExact(input: InputStream, size: Long) {
-    val buf = ByteArray(8192)
+    val buf = ByteArray(64 * 1024)
     var remaining = size
     while (remaining > 0) {
       val toRead = minOf(buf.size.toLong(), remaining).toInt()

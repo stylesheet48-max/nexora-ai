@@ -7,6 +7,7 @@ export type LocalLinuxEnvironmentInfo = {
   prootPath: string | null;
   hasTermuxApp: boolean;
   installedDistros: string[];
+  runningServices?: string[];
   rootfsBaseDir: string;
 };
 
@@ -23,6 +24,13 @@ export type LocalLinuxRuntimeNativeModule = {
     distroId: string,
     command: string,
   ): Promise<LocalRuntimeCommandResult>;
+  startBackgroundProcess(
+    distroId: string,
+    serviceId: string,
+    command: string,
+  ): Promise<boolean>;
+  stopBackgroundProcess(serviceId: string): Promise<boolean>;
+  listRunningProcesses(): Promise<string[]>;
   runInTermux(
     command: string,
     workdir?: string | null,

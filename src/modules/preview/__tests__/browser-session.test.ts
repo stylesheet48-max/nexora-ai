@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   BROWSER_CAPTURE_TIMEOUT_MS,
@@ -8,9 +8,17 @@ import {
   browserCommandBudgetMs,
   browserCommandTimeoutError,
   browserLoadTimeoutError,
+  closeBrowserTab,
+  createBrowserTab,
+  getBrowserTab,
+  getBrowserTabSnapshot,
   hasBrowserHost,
   requestBrowserCommand,
+  resetBrowserTabsForTests,
+  setBrowserLockState,
   subscribeBrowser,
+  switchBrowserTab,
+  updateBrowserTab,
   type BrowserCommandWithResult,
 } from "@/modules/preview/browser-session";
 
@@ -122,5 +130,48 @@ describe("browser command budget", () => {
     expect(browserLoadTimeoutError(command).message).toContain(
       `timed out after ${Math.round(BROWSER_PAGE_LOAD_TIMEOUT_MS / 1000)}s`,
     );
+  });
+});
+
+describe("browser multi-tab store", () => {
+  beforeEach(() => {
+    resetBrowserTabsForTests();
+  });
+
+  it("creates, switches, and closes tabs while keeping at least one tab", () => {
+    expect(getBrowserTabSnapshot().tabs).toHaveLength(1);
+    const tab2 = createBrowserTab({
+      url: "https://example.com",
+      viewMode: "desktop",
+      activate: true,
+    });
+    expect(tab2.id).toBe("tab-2");
+    expect(getBrowserTabSnapshot().activeTabId).toBe("tab-2");
+
+    switchBrowserTab("tab-1");
+    expect(getBrowserTabSnapshot().activeTabId).toBe("tab-1");
+
+    const closed = closeBrowserTab("tab-1");
+    expect(closed.activeTabId).toBe("tab-2");
+
+    const lastClosed = closeBrowserTab("tab-2");
+    expect(lastClosed.tabs).toHaveLength(1);
+    expect(lastClosed.tabs[0].url).toBe("about:blank");
+  });
+
+  it("tracks agent locks and metadata updates per tab", () => {
+    const tab2 = createBrowserTab({ url: "https://github.com", activate: true });
+    setBrowserLockState(true, "tab-1");
+    setBrowserLockState(true, tab2.id);
+    expect(getBrowserTab("tab-1").lockedByAgent).toBe(true);
+    expect(getBrowserTab(tab2.id).lockedByAgent).toBe(true);
+
+    setBrowserLockState(false);
+    expect(getBrowserTab("tab-1").lockedByAgent).toBe(false);
+    expect(getBrowserTab(tab2.id).lockedByAgent).toBe(false);
+
+    updateBrowserTab("tab-1", { title: "NEXORA AI", consoleErrors: 3 });
+    expect(getBrowserTab("tab-1").title).toBe("NEXORA AI");
+    expect(getBrowserTab("tab-1").consoleErrors).toBe(3);
   });
 });

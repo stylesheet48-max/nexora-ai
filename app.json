@@ -2,7 +2,7 @@
   "expo": {
     "name": "NEXORA AI",
     "slug": "nexora-ai",
-    "version": "3.2.1",
+    "version": "3.3.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "nexora-ai",
@@ -84,6 +84,7 @@
         }
       ],
       "./plugins/with-litert-lm",
+      "./plugins/with-proot-runtime",
       "./plugins/with-background-agent",
       "./plugins/with-android-system-bars",
       "./plugins/with-gradle-build-settings",

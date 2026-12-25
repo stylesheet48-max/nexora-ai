@@ -5,8 +5,10 @@ import {
   ChevronLeft,
   Copy,
   Download,
+  Link2,
   Play,
   RefreshCw,
+  Square,
   Terminal,
   Trash2,
 } from "lucide-react-native";
@@ -27,16 +29,20 @@ import { useTheme } from "@/hooks/use-theme";
 import {
   LOCAL_CLI_TOOLS,
   LOCAL_LINUX_DISTROS,
+  buildCliMcpSyncCommand,
   buildTermuxAllInOneCommand,
   getLinuxDistroDefinition,
+  resolveDistroDownloadUrls,
   type LinuxDistroId,
   type LocalCliToolDefinition,
 } from "@/modules/runtime/local-cli-catalog";
+import { usePhoneBridge } from "@/providers/phone-bridge-state";
 
 export default function LocalRuntimeSettingsScreen() {
   const router = useRouter();
   const theme = useTheme();
   const runtime = getLocalLinuxRuntimeModule();
+  const bridge = usePhoneBridge();
 
   const [env, setEnv] = useState<LocalLinuxEnvironmentInfo | null>(null);
   const [selectedDistro, setSelectedDistro] =
@@ -120,13 +126,32 @@ export default function LocalRuntimeSettingsScreen() {
     setBusyKey(`download:${selectedDistro}`);
     setProgress(0);
     setProgressLabel(`Preparing ${distro.label}...`);
-    appendLog(`$ downloading ${distro.url}`);
     try {
-      const dir = await runtime.downloadAndExtractRootfs(
-        selectedDistro,
-        distro.url,
-      );
-      appendLog(`[ok] Extracted rootfs to ${dir}`);
+      const candidateUrls = await resolveDistroDownloadUrls(distro);
+      let extractedDir: string | null = null;
+      let lastError: unknown = null;
+
+      for (const candidateUrl of candidateUrls) {
+        appendLog(`$ downloading ${candidateUrl}`);
+        try {
+          extractedDir = await runtime.downloadAndExtractRootfs(
+            selectedDistro,
+            candidateUrl,
+          );
+          break;
+        } catch (err) {
+          lastError = err;
+          appendLog(
+            `[warn] Mirror failed (${err instanceof Error ? err.message : String(err)}), trying next...`,
+          );
+        }
+      }
+
+      if (!extractedDir) {
+        throw lastError ?? new Error("All rootfs download mirrors failed.");
+      }
+
+      appendLog(`[ok] Extracted rootfs to ${extractedDir}`);
       if (env?.hasProotBinary) {
         appendLog(`$ ${distro.bootstrapCommand}`);
         const res = await runtime.execCommand(
@@ -202,9 +227,70 @@ export default function LocalRuntimeSettingsScreen() {
     void runShellCommand(cmd, useTermux);
   };
 
-  const handleLaunchTool = (tool: LocalCliToolDefinition) => {
+  const handleLaunchTool = async (tool: LocalCliToolDefinition) => {
+    if (!runtime) return;
+    const canUseProot = Boolean(env?.hasProotBinary && distroInstalled);
+    if (canUseProot && tool.port !== null) {
+      setBusyKey(`svc:${tool.id}`);
+      appendLog(`$ starting ${tool.label} (${tool.launchCommand})`);
+      try {
+        await runtime.startBackgroundProcess(
+          selectedDistro,
+          tool.id,
+          tool.launchCommand,
+        );
+        await new Promise((r) => setTimeout(r, 800));
+        await refreshState();
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        appendLog(`[error] ${message}`);
+        Alert.alert("Start failed", message);
+      } finally {
+        setBusyKey(null);
+      }
+      return;
+    }
+    void runShellCommand(tool.launchCommand, !canUseProot);
+  };
+
+  const handleStopTool = async (tool: LocalCliToolDefinition) => {
+    if (!runtime) return;
+    setBusyKey(`stop:${tool.id}`);
+    try {
+      await runtime.stopBackgroundProcess(tool.id);
+      appendLog(`[ok] Stopped ${tool.label}.`);
+      await refreshState();
+    } catch (error) {
+      Alert.alert(
+        "Stop failed",
+        error instanceof Error ? error.message : String(error),
+      );
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleSyncMcp = () => {
+    if (!bridge.sharing) {
+      Alert.alert(
+        "Start Device Sharing First",
+        "Enable Device sharing (MCP) in Integrations with In-app browser (MCP) checked, then tap Sync Phone MCP.",
+        [
+          { text: "Cancel", style: "cancel" },
+          {
+            text: "Open MCP Bridge",
+            onPress: () => router.push("/settings/integrations?phoneTools=1"),
+          },
+        ],
+      );
+      return;
+    }
+    const cmd = buildCliMcpSyncCommand({
+      url: bridge.sharing.url,
+      token: bridge.sharing.token,
+    });
     const useTermux = !(env?.hasProotBinary && distroInstalled);
-    void runShellCommand(tool.launchCommand, useTermux);
+    void runShellCommand(cmd, useTermux);
   };
 
   return (
@@ -333,6 +419,9 @@ export default function LocalRuntimeSettingsScreen() {
               {LOCAL_CLI_TOOLS.map((tool, index) => {
                 const portOpen =
                   tool.port !== null ? Boolean(portStatus[tool.port]) : false;
+                const processRunning =
+                  env?.runningServices?.includes(tool.id) ?? false;
+                const isLive = portOpen || processRunning;
                 return (
                   <View key={tool.id}>
                     {index > 0 ? <Separator /> : null}
@@ -348,11 +437,11 @@ export default function LocalRuntimeSettingsScreen() {
                         </View>
                         {tool.port !== null ? (
                           <View className="flex-row items-center gap-1 rounded-full border border-border px-2.5 py-1 dark:border-border-dark">
-                            {portOpen ? (
+                            {isLive ? (
                               <CheckCircle2 color={theme.accent} size={12} />
                             ) : null}
                             <Text className="font-mono text-xs text-muted-foreground dark:text-muted-foreground-dark">
-                              {portOpen
+                              {isLive
                                 ? `:${tool.port} live`
                                 : `:${tool.port}`}
                             </Text>
@@ -370,14 +459,30 @@ export default function LocalRuntimeSettingsScreen() {
                         >
                           Install
                         </Button>
+                        {processRunning ? (
+                          <Button
+                            className="flex-1"
+                            disabled={busyKey !== null}
+                            leftIcon={<Square color={theme.destructive} size={14} />}
+                            onPress={() => {
+                              void handleStopTool(tool);
+                            }}
+                            size="sm"
+                            variant="outline"
+                          >
+                            Stop
+                          </Button>
+                        ) : null}
                         <Button
                           className="flex-1"
                           disabled={busyKey !== null}
                           leftIcon={<Play color={theme.background} size={14} />}
-                          onPress={() => handleLaunchTool(tool)}
+                          onPress={() => {
+                            void handleLaunchTool(tool);
+                          }}
                           size="sm"
                         >
-                          Run
+                          {processRunning ? "Restart" : "Run"}
                         </Button>
                       </View>
                     </View>
@@ -385,6 +490,13 @@ export default function LocalRuntimeSettingsScreen() {
                 );
               })}
             </Card>
+
+            <Button
+              leftIcon={<Link2 color={theme.background} size={14} />}
+              onPress={handleSyncMcp}
+            >
+              Sync Phone MCP to Codex, OpenCode, Claude &amp; Antigravity
+            </Button>
 
             <Button
               leftIcon={<Copy color={theme.text} size={14} />}

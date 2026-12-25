@@ -287,6 +287,24 @@ export function PhoneBridgeDrawer({
                   </Button>
                   <Button
                     variant="outline"
+                    onPress={() => {
+                      const shared = bridge.sharing;
+                      if (!shared) return;
+                      const toml = [
+                        "[mcp_servers.nexora_phone]",
+                        `url = "${shared.url}"`,
+                        `http_headers = { Authorization = "Bearer ${shared.token}" }`,
+                      ].join("\n");
+                      copy(
+                        toml,
+                        "Codex ~/.codex/config.toml MCP block copied. Treat the token as a secret.",
+                      );
+                    }}
+                  >
+                    Copy Codex MCP config (~/.codex/config.toml)
+                  </Button>
+                  <Button
+                    variant="outline"
                     disabled={bridge.busy}
                     onPress={() => {
                       setNotice(null);

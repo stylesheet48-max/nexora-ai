@@ -335,8 +335,8 @@ export default function MainLayout() {
                   <ScenePreviewHost />
                   <MixCheckHost />
                   <AudioAnalysisHost />
-                  <BrowserHost />
                   <Slot />
+                  <BrowserHost />
                 </UpdateProvider>
                 </HarnessProvider>
                 </PhoneBridgeProvider>

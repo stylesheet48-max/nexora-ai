@@ -13,18 +13,27 @@ import androidx.work.ForegroundInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
 
@@ -78,6 +87,7 @@ class ModelDownloadWorker(
         reportProgress(modelId, label, bytesDownloaded, expectedBytes)
 
         val connection = openConnectionFollowingRedirects(url, bytesDownloaded)
+        val finalUrl = connection.url.toString()
         val resumeAt = bytesDownloaded
         val append = resumeAt > 0 && connection.responseCode == HttpURLConnection.HTTP_PARTIAL
         if (!append) {
@@ -95,36 +105,56 @@ class ModelDownloadWorker(
           contentLength > 0 -> contentLength
           else -> expectedBytes
         }
+        val acceptsRanges = connection.getHeaderField("Accept-Ranges")
+          ?.contains("bytes", ignoreCase = true) == true
         reportProgress(modelId, label, bytesDownloaded, totalBytes)
 
-        connection.inputStream.use { input ->
-          FileOutputStream(partial, append).use { output ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            var lastReportedAt = 0L
-            var lastReportedBytes = bytesDownloaded
+        val canUseParallelRanges = !append &&
+          resumeAt == 0L &&
+          acceptsRanges &&
+          totalBytes >= PARALLEL_MIN_BYTES
 
-            while (true) {
-              coroutineContext.ensureActive()
-              val read = input.read(buffer)
-              if (read == -1) break
-
-              output.write(buffer, 0, read)
-              bytesDownloaded += read
-
-              val now = System.currentTimeMillis()
-              val enoughTimePassed = now - lastReportedAt >= PROGRESS_INTERVAL_MS
-              val enoughBytesPassed =
-                bytesDownloaded - lastReportedBytes >= PROGRESS_INTERVAL_BYTES
-              if (enoughTimePassed || enoughBytesPassed) {
-                reportProgress(modelId, label, bytesDownloaded, totalBytes)
-                lastReportedAt = now
-                lastReportedBytes = bytesDownloaded
-              }
-            }
-            output.fd.sync()
+        if (canUseParallelRanges) {
+          connection.disconnect()
+          downloadParallelRanges(
+            url = finalUrl,
+            partial = partial,
+            totalBytes = totalBytes,
+          ) { downloaded ->
+            bytesDownloaded = downloaded
+            reportProgress(modelId, label, downloaded, totalBytes)
           }
+          bytesDownloaded = partial.length()
+        } else {
+          BufferedInputStream(connection.inputStream, STREAM_BUFFER_BYTES).use { input ->
+            BufferedOutputStream(FileOutputStream(partial, append), STREAM_BUFFER_BYTES).use { output ->
+              val buffer = ByteArray(STREAM_BUFFER_BYTES)
+              var lastReportedAt = 0L
+              var lastReportedBytes = bytesDownloaded
+
+              while (true) {
+                coroutineContext.ensureActive()
+                val read = input.read(buffer)
+                if (read == -1) break
+
+                output.write(buffer, 0, read)
+                bytesDownloaded += read
+
+                val now = System.currentTimeMillis()
+                val enoughTimePassed = now - lastReportedAt >= PROGRESS_INTERVAL_MS
+                val enoughBytesPassed =
+                  bytesDownloaded - lastReportedBytes >= PROGRESS_INTERVAL_BYTES
+                if (enoughTimePassed || enoughBytesPassed) {
+                  reportProgress(modelId, label, bytesDownloaded, totalBytes)
+                  lastReportedAt = now
+                  lastReportedBytes = bytesDownloaded
+                }
+              }
+              output.flush()
+            }
+          }
+          connection.disconnect()
         }
-        connection.disconnect()
 
         reportProgress(modelId, label, bytesDownloaded, totalBytes)
 
@@ -261,6 +291,112 @@ class ModelDownloadWorker(
       .cancel(notificationId(modelId))
   }
 
+  private suspend fun downloadParallelRanges(
+    url: String,
+    partial: File,
+    totalBytes: Long,
+    onProgress: suspend (Long) -> Unit,
+  ) {
+    RandomAccessFile(partial, "rw").use { raf ->
+      raf.setLength(totalBytes)
+    }
+
+    val downloadedCounter = AtomicLong(0L)
+    val chunkSize = (totalBytes + PARALLEL_CONNECTIONS - 1L) / PARALLEL_CONNECTIONS
+
+    coroutineScope {
+      val reporter = async(Dispatchers.IO) {
+        var lastReported = 0L
+        while (isActive) {
+          delay(PROGRESS_INTERVAL_MS)
+          val current = downloadedCounter.get()
+          if (current != lastReported) {
+            lastReported = current
+            onProgress(current.coerceAtMost(totalBytes))
+          }
+        }
+      }
+
+      try {
+        val jobs = (0 until PARALLEL_CONNECTIONS).mapNotNull { index ->
+          val start = index * chunkSize
+          if (start >= totalBytes) return@mapNotNull null
+          val end = minOf(totalBytes - 1L, (index + 1L) * chunkSize - 1L)
+          async(Dispatchers.IO) {
+            val conn = openRangeConnection(url, start, end)
+            try {
+              if (conn.responseCode != HttpURLConnection.HTTP_PARTIAL) {
+                throw IOException("Range request returned HTTP ${conn.responseCode}")
+              }
+              BufferedInputStream(conn.inputStream, STREAM_BUFFER_BYTES).use { input ->
+                RandomAccessFile(partial, "rw").use { raf ->
+                  raf.seek(start)
+                  val buffer = ByteArray(STREAM_BUFFER_BYTES)
+                  var remaining = end - start + 1L
+                  while (remaining > 0L) {
+                    coroutineContext.ensureActive()
+                    val toRead = minOf(buffer.size.toLong(), remaining).toInt()
+                    val read = input.read(buffer, 0, toRead)
+                    if (read == -1) break
+                    raf.write(buffer, 0, read)
+                    remaining -= read
+                    downloadedCounter.addAndGet(read.toLong())
+                  }
+                  if (remaining != 0L) {
+                    throw IOException("Chunk $index ended early with $remaining bytes left")
+                  }
+                }
+              }
+            } finally {
+              conn.disconnect()
+            }
+          }
+        }
+        jobs.awaitAll()
+      } finally {
+        reporter.cancel()
+      }
+    }
+  }
+
+  private fun openRangeConnection(
+    initialUrl: String,
+    start: Long,
+    end: Long,
+  ): HttpURLConnection {
+    var currentUrl = initialUrl
+    repeat(MAX_REDIRECTS + 1) {
+      val connection = URL(currentUrl).openConnection() as HttpURLConnection
+      connection.connectTimeout = CONNECTION_TIMEOUT_MS
+      connection.readTimeout = READ_TIMEOUT_MS
+      connection.instanceFollowRedirects = false
+      connection.setRequestProperty("Accept-Encoding", "identity")
+      connection.setRequestProperty("Range", "bytes=$start-$end")
+      connection.connect()
+      when (connection.responseCode) {
+        HttpURLConnection.HTTP_PARTIAL,
+        HttpURLConnection.HTTP_OK -> return connection
+        HttpURLConnection.HTTP_MOVED_PERM,
+        HttpURLConnection.HTTP_MOVED_TEMP,
+        HttpURLConnection.HTTP_SEE_OTHER,
+        307,
+        308 -> {
+          val location = connection.getHeaderField("Location")
+            ?: throw IOException("Redirect response had no Location header")
+          connection.disconnect()
+          currentUrl = URL(URL(currentUrl), location).toString()
+        }
+        else -> {
+          val code = connection.responseCode
+          val message = connection.responseMessage
+          connection.disconnect()
+          throw IOException("HTTP $code: $message")
+        }
+      }
+    }
+    throw IOException("Too many redirects")
+  }
+
   private fun openConnectionFollowingRedirects(
     initialUrl: String,
     resumeAt: Long,
@@ -307,8 +443,8 @@ class ModelDownloadWorker(
     if (expected.isBlank()) return true
 
     val digest = MessageDigest.getInstance("SHA-256")
-    FileInputStream(file).use { input ->
-      val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    BufferedInputStream(FileInputStream(file), STREAM_BUFFER_BYTES).use { input ->
+      val buffer = ByteArray(STREAM_BUFFER_BYTES)
       while (true) {
         val read = input.read(buffer)
         if (read == -1) break
@@ -364,6 +500,9 @@ class ModelDownloadWorker(
     private const val READ_TIMEOUT_MS = 60_000
     private const val PROGRESS_INTERVAL_MS = 500L
     private const val PROGRESS_INTERVAL_BYTES = 1_048_576L
+    private const val STREAM_BUFFER_BYTES = 256 * 1024
+    private const val PARALLEL_CONNECTIONS = 4
+    private const val PARALLEL_MIN_BYTES = 8L * 1024L * 1024L
     private const val NOTIFICATION_ID_BASE = 24_000
 
     fun uniqueWorkName(modelId: String) = "model-download-$modelId"

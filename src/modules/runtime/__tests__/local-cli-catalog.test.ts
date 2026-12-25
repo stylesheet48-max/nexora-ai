@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   LOCAL_CLI_TOOLS,
   LOCAL_LINUX_DISTROS,
+  buildCliMcpSyncCommand,
   buildTermuxAllInOneCommand,
   getLinuxDistroDefinition,
   getLocalCliToolDefinition,
+  parseUbuntuArm64FilesFromSha256Sums,
+  resolveDistroDownloadUrls,
 } from "../local-cli-catalog";
 
 describe("local-cli-catalog", () => {
@@ -38,5 +41,43 @@ describe("local-cli-catalog", () => {
 
     const withArch = buildTermuxAllInOneCommand({ includeArchProot: true });
     expect(withArch).toContain("proot-distro install archlinux");
+  });
+
+  it("builds MCP sync command for Codex, OpenCode, Claude, and Antigravity", () => {
+    const cmd = buildCliMcpSyncCommand({
+      url: "http://127.0.0.1:41901/mcp",
+      token: "secret-token-1234567890",
+    });
+    expect(cmd).toContain("NEXORA_MCP_URL=");
+    expect(cmd).toContain("NEXORA_MCP_TOKEN=");
+    expect(cmd).toContain("mcp_servers.nexora_phone");
+    expect(cmd).toContain("opencode.json");
+    expect(cmd).toContain(".claude.json");
+  });
+
+  it("parses Ubuntu SHA256SUMS and resolves newest point release first", async () => {
+    const sample = [
+      "7b2d *ubuntu-base-24.04.3-base-arm64.tar.gz",
+      "0420 *ubuntu-base-24.04.4-base-arm64.tar.gz",
+      "a91d *ubuntu-base-24.04.5-base-arm64.tar.gz",
+      "ffff *ubuntu-base-24.04.6-base-amd64.tar.gz",
+    ].join("\n");
+    expect(parseUbuntuArm64FilesFromSha256Sums(sample)).toEqual([
+      "ubuntu-base-24.04.5-base-arm64.tar.gz",
+      "ubuntu-base-24.04.4-base-arm64.tar.gz",
+      "ubuntu-base-24.04.3-base-arm64.tar.gz",
+    ]);
+
+    const ubuntu = getLinuxDistroDefinition("ubuntu-arm64");
+    const urls = await resolveDistroDownloadUrls(
+      ubuntu,
+      async () =>
+        new Response("dead *ubuntu-base-24.04.6-base-arm64.tar.gz\n", {
+          status: 200,
+        }),
+    );
+    expect(urls[0]).toBe(
+      "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.6-base-arm64.tar.gz",
+    );
   });
 });

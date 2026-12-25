@@ -1,49 +1,123 @@
 /**
- * Interactive-browser command queue.
+ * Multi-tab interactive browser state & command queue.
  *
- * The agent drives ONE persistent hidden WebView through the `browser` tool:
- * navigate, back, reload, scroll, click, type, read the rendered page, and
- * screenshot the viewport / the full page (zoomed-out overview plus
- * top-to-bottom slices). State lives in the host between commands — history,
- * cookies, storage — so "open a site, click around" works like a session,
- * unlike the old one-shot `screenshotPage`.
- *
- * Like the other preview queues this module is pure (no react-native
- * imports) so it can be unit-tested in Node. The host component owns the
- * timers; only the numbers and the bounds-derived messages live here.
+ * Pure TypeScript (no `react-native` imports) so it can be unit-tested in Node.
+ * Both the user-facing Chrome-style Browser screen (`src/app/(root)/browser.tsx`)
+ * and the persistent WebView host (`src/components/ui/browser-host.tsx`) share
+ * this store, so navigation, tabs, cookies, logins, and agent actions happen
+ * on the exact same live browser tabs.
  */
+
+export type BrowserViewMode = "mobile" | "desktop";
+
+export type BrowserConsoleEntry = {
+  level: "log" | "warn" | "error";
+  message: string;
+  timestamp: number;
+};
+
+export type BrowserTab = {
+  id: string;
+  url: string;
+  title: string | null;
+  viewMode: BrowserViewMode;
+  isLoading: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  lockedByAgent: boolean;
+  consoleErrors: number;
+  networkErrors: number;
+  createdAt: number;
+};
+
+export type BrowserViewportRect = {
+  visible: boolean;
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+};
 
 export type BrowserTarget = {
   /** Absolute URL of the page, post-redirects. */
   url: string;
   title: string | null;
+  tabId?: string;
 };
 
 export type ReadLink = { href: string; text: string };
 
+export type BrowserComputerAction =
+  | "screenshot"
+  | "left_click"
+  | "double_click"
+  | "type"
+  | "key"
+  | "scroll"
+  | "scroll_to"
+  | "wait";
+
 export type BrowserCommand =
-  | { kind: "navigate"; url: string }
-  | { kind: "back" }
-  | { kind: "reload" }
-  | { kind: "scroll"; dy?: number; top?: number }
-  | { kind: "click"; selector: string }
-  | { kind: "type"; selector: string; text: string; submit?: boolean }
-  | { kind: "read" }
-  | { kind: "screenshot"; fullPage?: boolean; maxSlices?: number };
+  | { kind: "navigate"; url: string; tabId?: string }
+  | { kind: "open_url"; url: string; newTab?: boolean; tabId?: string; mode?: BrowserViewMode }
+  | { kind: "list_tabs" }
+  | { kind: "switch_tab"; tabId: string }
+  | { kind: "close_tab"; tabId?: string }
+  | { kind: "set_view_mode"; tabId?: string; mode: BrowserViewMode }
+  | { kind: "lock"; locked: boolean; tabId?: string }
+  | { kind: "back"; tabId?: string }
+  | { kind: "forward"; tabId?: string }
+  | { kind: "reload"; tabId?: string }
+  | { kind: "scroll"; dy?: number; top?: number; tabId?: string }
+  | { kind: "click"; selector: string; tabId?: string }
+  | { kind: "type"; selector: string; text: string; submit?: boolean; tabId?: string }
+  | { kind: "read"; tabId?: string }
+  | { kind: "read_page"; tabId?: string; filter?: "all" | "interactive"; refId?: string; maxChars?: number }
+  | { kind: "find"; tabId?: string; query: string }
+  | { kind: "get_page_text"; tabId?: string; format?: "text" | "markdown" | "links"; maxChars?: number }
+  | { kind: "form_input"; tabId?: string; ref: string; value: string | boolean }
+  | { kind: "eval_js"; tabId?: string; code: string }
+  | { kind: "get_console_logs"; tabId?: string; limit?: number }
+  | {
+      kind: "computer";
+      tabId?: string;
+      action: BrowserComputerAction;
+      ref?: string;
+      coordinate?: [number, number];
+      text?: string;
+      scrollDirection?: "up" | "down" | "left" | "right";
+      scrollAmount?: number;
+      duration?: number;
+    }
+  | { kind: "screenshot"; fullPage?: boolean; maxSlices?: number; tabId?: string };
 
 export type BrowserCommandResult =
   | ({ kind: "navigate" } & BrowserTarget)
+  | ({ kind: "open_url" } & BrowserTarget & { tab: BrowserTab })
+  | { kind: "list_tabs"; tabs: BrowserTab[]; activeTabId: string }
+  | { kind: "switch_tab"; activeTabId: string; tab: BrowserTab }
+  | { kind: "close_tab"; closedTabId: string; activeTabId: string; tabs: BrowserTab[] }
+  | ({ kind: "set_view_mode"; mode: BrowserViewMode } & BrowserTarget)
+  | { kind: "lock"; locked: boolean; tabId: string | null }
   | ({ kind: "back" } & BrowserTarget)
+  | ({ kind: "forward" } & BrowserTarget)
   | ({ kind: "reload" } & BrowserTarget)
   | ({ kind: "scroll"; top: number } & BrowserTarget)
   | ({ kind: "click"; heading: string | null } & BrowserTarget)
   | ({ kind: "type"; heading: string | null; submit: boolean } & BrowserTarget)
   | ({ kind: "read"; text: string; links: ReadLink[] } & BrowserTarget)
-  | {
+  | ({ kind: "read_page"; tree: string; refCount: number } & BrowserTarget)
+  | ({ kind: "find"; matches: { ref: string; role: string; label: string; selectorHint: string }[] } & BrowserTarget)
+  | ({ kind: "get_page_text"; format: "text" | "markdown" | "links"; content: string } & BrowserTarget)
+  | ({ kind: "form_input"; ref: string; updated: boolean } & BrowserTarget)
+  | ({ kind: "eval_js"; value: unknown } & BrowserTarget)
+  | ({ kind: "get_console_logs"; logs: BrowserConsoleEntry[] } & BrowserTarget)
+  | ({ kind: "computer"; action: BrowserComputerAction; detail: string; screenshot?: BrowserCommandScreenshotPayload } & BrowserTarget)
+  | ({
       kind: "screenshot";
       /** True when the caller asked for the whole page (slices present). */
       fullPage: boolean;
-    } & BrowserCommandScreenshotPayload;
+    } & BrowserCommandScreenshotPayload);
 
 export type BrowserCommandScreenshotPayload = {
   /** Total rendered page height in CSS pixels. */
@@ -66,11 +140,219 @@ export type BrowserCommandWithResult = {
   reject: (error: Error) => void;
 };
 
+export type BrowserTabSnapshot = {
+  tabs: BrowserTab[];
+  activeTabId: string;
+};
+
 type BrowserCommandListener = (job: BrowserCommandWithResult) => void;
+type BrowserTabsListener = (snapshot: BrowserTabSnapshot) => void;
+type BrowserViewportListener = (viewport: BrowserViewportRect) => void;
+
+export const DEFAULT_NEW_TAB_URL = "https://github.com/stylesheet48-max/nexora-ai";
+export const MAX_BROWSER_TABS = 12;
+
+let tabCounter = 1;
+let jobCounter = 0;
+
+function makeInitialTab(url = DEFAULT_NEW_TAB_URL, viewMode: BrowserViewMode = "mobile"): BrowserTab {
+  return {
+    id: `tab-${tabCounter++}`,
+    url,
+    title: null,
+    viewMode,
+    isLoading: false,
+    canGoBack: false,
+    canGoForward: false,
+    lockedByAgent: false,
+    consoleErrors: 0,
+    networkErrors: 0,
+    createdAt: Date.now(),
+  };
+}
+
+let tabsState: BrowserTab[] = [makeInitialTab()];
+let activeTabIdState: string = tabsState[0].id;
+let viewportState: BrowserViewportRect = {
+  visible: false,
+  top: 0,
+  left: 0,
+  width: 0,
+  height: 0,
+};
 
 const listeners = new Set<BrowserCommandListener>();
+const tabListeners = new Set<BrowserTabsListener>();
+const viewportListeners = new Set<BrowserViewportListener>();
 
-let jobCounter = 0;
+function notifyTabs() {
+  const snapshot: BrowserTabSnapshot = {
+    tabs: tabsState.map((tab) => ({ ...tab })),
+    activeTabId: activeTabIdState,
+  };
+  for (const listener of [...tabListeners]) {
+    listener(snapshot);
+  }
+}
+
+export function getBrowserTabSnapshot(): BrowserTabSnapshot {
+  return {
+    tabs: tabsState.map((tab) => ({ ...tab })),
+    activeTabId: activeTabIdState,
+  };
+}
+
+export function getBrowserTab(tabId?: string): BrowserTab {
+  const targetId = tabId?.trim() || activeTabIdState;
+  return (
+    tabsState.find((tab) => tab.id === targetId) ??
+    tabsState.find((tab) => tab.id === activeTabIdState) ??
+    tabsState[0]
+  );
+}
+
+export function subscribeBrowserTabs(listener: BrowserTabsListener): () => void {
+  tabListeners.add(listener);
+  listener(getBrowserTabSnapshot());
+  return () => {
+    tabListeners.delete(listener);
+  };
+}
+
+export function createBrowserTab(options?: {
+  url?: string;
+  viewMode?: BrowserViewMode;
+  activate?: boolean;
+  lockedByAgent?: boolean;
+}): BrowserTab {
+  const nextTab = makeInitialTab(
+    options?.url?.trim() || DEFAULT_NEW_TAB_URL,
+    options?.viewMode ?? "mobile",
+  );
+  nextTab.lockedByAgent = options?.lockedByAgent === true;
+
+  if (tabsState.length >= MAX_BROWSER_TABS) {
+    // Evict oldest unlocked non-active tab if tab limit is reached.
+    const victimIndex = tabsState.findIndex(
+      (tab) => tab.id !== activeTabIdState && !tab.lockedByAgent,
+    );
+    if (victimIndex >= 0) {
+      tabsState = [
+        ...tabsState.slice(0, victimIndex),
+        ...tabsState.slice(victimIndex + 1),
+      ];
+    } else {
+      tabsState = tabsState.slice(1);
+    }
+  }
+
+  tabsState = [...tabsState, nextTab];
+  if (options?.activate !== false) {
+    activeTabIdState = nextTab.id;
+  }
+  notifyTabs();
+  return { ...nextTab };
+}
+
+export function switchBrowserTab(tabId: string): BrowserTab {
+  const found = tabsState.find((tab) => tab.id === tabId);
+  if (!found) {
+    throw new Error(`Browser tab "${tabId}" not found.`);
+  }
+  activeTabIdState = found.id;
+  notifyTabs();
+  return { ...found };
+}
+
+export function closeBrowserTab(tabId?: string): {
+  closedTabId: string;
+  activeTabId: string;
+  tabs: BrowserTab[];
+} {
+  const target = getBrowserTab(tabId);
+  const remaining = tabsState.filter((tab) => tab.id !== target.id);
+  if (remaining.length === 0) {
+    const fresh = makeInitialTab("about:blank");
+    tabsState = [fresh];
+    activeTabIdState = fresh.id;
+  } else {
+    tabsState = remaining;
+    if (activeTabIdState === target.id) {
+      activeTabIdState = remaining[remaining.length - 1].id;
+    }
+  }
+  notifyTabs();
+  return {
+    closedTabId: target.id,
+    activeTabId: activeTabIdState,
+    tabs: tabsState.map((tab) => ({ ...tab })),
+  };
+}
+
+export function updateBrowserTab(
+  tabId: string,
+  patch: Partial<Omit<BrowserTab, "id" | "createdAt">>,
+): BrowserTab | null {
+  let updated: BrowserTab | null = null;
+  tabsState = tabsState.map((tab) => {
+    if (tab.id !== tabId) return tab;
+    updated = { ...tab, ...patch };
+    return updated;
+  });
+  if (updated) notifyTabs();
+  return updated;
+}
+
+export function setBrowserLockState(locked: boolean, tabId?: string): string | null {
+  if (!locked && !tabId) {
+    tabsState = tabsState.map((tab) =>
+      tab.lockedByAgent ? { ...tab, lockedByAgent: false } : tab,
+    );
+    notifyTabs();
+    return null;
+  }
+  const target = getBrowserTab(tabId);
+  updateBrowserTab(target.id, { lockedByAgent: locked });
+  return target.id;
+}
+
+export function resetBrowserTabsForTests() {
+  tabCounter = 1;
+  tabsState = [makeInitialTab()];
+  activeTabIdState = tabsState[0].id;
+  viewportState = { visible: false, top: 0, left: 0, width: 0, height: 0 };
+  notifyTabs();
+}
+
+export function getBrowserViewport(): BrowserViewportRect {
+  return { ...viewportState };
+}
+
+export function setBrowserViewport(next: BrowserViewportRect) {
+  if (
+    viewportState.visible === next.visible &&
+    viewportState.top === next.top &&
+    viewportState.left === next.left &&
+    viewportState.width === next.width &&
+    viewportState.height === next.height
+  ) {
+    return;
+  }
+  viewportState = { ...next };
+  for (const listener of [...viewportListeners]) {
+    listener(viewportState);
+  }
+}
+
+export function subscribeBrowserViewport(
+  listener: BrowserViewportListener,
+): () => void {
+  viewportListeners.add(listener);
+  listener(getBrowserViewport());
+  return () => {
+    viewportListeners.delete(listener);
+  };
+}
 
 /** Registers the host that performs browser commands. Returns an unsubscribe. */
 export function subscribeBrowser(listener: BrowserCommandListener): () => void {
@@ -151,16 +433,21 @@ export const BROWSER_MAX_SLICES = 8;
 export function browserCommandBudgetMs(command: BrowserCommand): number {
   if (
     command.kind === "navigate" ||
+    command.kind === "open_url" ||
     command.kind === "reload" ||
-    command.kind === "back"
+    command.kind === "back" ||
+    command.kind === "forward"
   ) {
     return BROWSER_PAGE_LOAD_TIMEOUT_MS;
   }
-  if (command.kind === "screenshot" && command.fullPage) {
-    const slices = Math.min(
-      command.maxSlices ?? BROWSER_MAX_SLICES,
-      BROWSER_MAX_SLICES,
-    );
+  if (
+    (command.kind === "screenshot" && command.fullPage) ||
+    (command.kind === "computer" && command.action === "screenshot")
+  ) {
+    const slices =
+      command.kind === "screenshot"
+        ? Math.min(command.maxSlices ?? BROWSER_MAX_SLICES, BROWSER_MAX_SLICES)
+        : 1;
     // One overview plus every slice, each with its own capture allowance.
     return (
       BROWSER_COMMAND_TIMEOUT_MS + BROWSER_CAPTURE_TIMEOUT_MS * (slices + 1)
@@ -173,11 +460,16 @@ export function browserCommandBudgetMs(command: BrowserCommand): number {
 export function describeCommandDetails(command: BrowserCommand): string {
   switch (command.kind) {
     case "navigate":
+    case "open_url":
       return command.url;
     case "click":
       return `click ${command.selector}`;
     case "type":
       return `type into ${command.selector}`;
+    case "find":
+      return `find ${command.query}`;
+    case "computer":
+      return `computer ${command.action}`;
     case "screenshot":
       return command.fullPage ? "full-page screenshot" : "viewport screenshot";
     default:
